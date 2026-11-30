@@ -2518,6 +2518,60 @@
       </div>
 
 
+      <!-- 쿠팡 재고 · 본사재고 · 발주 일정을 한 줄에 모아 보는 표 -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>재고 현황</h2>
+          <span class="panel-note" id="invNote"></span>
+        </div>
+        <div class="qt-toolbar">
+          <div class="ra-filter-tabs" id="invFilterTabs">
+            <button type="button" class="ra-filter-btn active" data-invfilter="urgent">급한 것</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="selling">판매중</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="incoming">입고 대기</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="unlinked">연결 필요</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="all">전체</button>
+          </div>
+          <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
+          <input type="search" id="invSearch" placeholder="상품명 · 옵션으로 찾기" oninput="renderInventoryTable()">
+        </div>
+        <div class="scroll-box" style="max-height:620px;">
+          <table>
+            <thead><tr>
+              <th>상품 / 옵션</th>
+              <th class="num">쿠팡 재고</th>
+              <th class="num">어제 판매</th>
+              <th class="num">소진일수</th>
+              <th class="num">본사재고</th>
+              <th>공장 출고</th>
+              <th>예상 입고</th>
+              <th></th>
+            </tr></thead>
+            <tbody id="invTable"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 쿠팡 상품을 이지어드민 상품코드와 잇는 창 -->
+      <div class="gs-modal-overlay" id="invLinkOverlay" style="display:none" onclick="if(event.target===this) closeInvLink()">
+        <div class="gs-modal" style="max-width:560px;">
+          <button type="button" class="gs-modal-close" onclick="closeInvLink()">✕</button>
+          <div class="gs-modal-title">이지어드민 상품코드 연결</div>
+          <div class="qt-items-line" id="invLinkWhat" style="margin-bottom:10px;"></div>
+          <div class="gs-modal-field">
+            <label>상품코드 찾기 (상품명 일부 또는 S코드)</label>
+            <input type="text" id="invLinkSearch" placeholder="예) 하수구  또는  S05431" oninput="renderInvLinkResults()" autocomplete="off">
+          </div>
+          <div class="scroll-box" style="max-height:280px; margin-top:8px;">
+            <table class="qt-item-table"><tbody id="invLinkResults"></tbody></table>
+          </div>
+          <div class="gs-modal-actions">
+            <button type="button" class="btn-ghost" onclick="closeInvLink()">닫기</button>
+            <button type="button" class="btn-danger" id="invLinkUnlink" style="margin-left:auto" onclick="unlinkInvProduct()">연결 해제</button>
+          </div>
+        </div>
+      </div>
+
       <section class="panel">
         <div class="panel-head">
           <h2>재고 연동 (이지어드민)</h2>
@@ -6233,7 +6287,7 @@
     if (view === 'channel') renderChannelView();
     if (view === 'pl') loadPlData();
     if (view === 'product-cost') loadProductCostData();
-    if (view === 'logistics') { loadLogisticsData(); loadEzadminInventory(); }
+    if (view === 'logistics') { loadInventoryBoard(); loadLogisticsData(); loadEzadminInventory(); }
     if (view === 'review-alerts') loadReviewAlerts();
     if (view === 'review-tasks') loadReviewTasks();
     if (view === 'team-schedule') loadTeamSchedule();
@@ -7194,6 +7248,280 @@
     if (error) { alert('삭제하지 못했습니다: ' + error.message); return; }
     loadLogisticsData();
   }
+
+  // ==================== 재고 현황 (쿠팡 + 본사재고 + 발주 일정) ====================
+  // 세 곳에서 모은 값을 상품 한 줄로 합쳐 보여준다.
+  //   쿠팡 로켓그로스 재고·어제 판매  → coupang_inventory   (재고연동용 크롬이 3시간마다 수집)
+  //   이지어드민 본사재고             → product_inventory
+  //   공장출고일·예상입고일           → purchase_orders     (구글 발주 입고시트)
+  // 쿠팡 옵션ID 와 이지어드민 상품코드를 잇는 표가 coupang_product_map 이다.
+  // 이어지지 않은 상품은 쿠팡 재고만 보이고 본사재고·발주일정은 빈칸이 된다.
+
+  let invCoupang = [];
+  let invEz = new Map();       // 상품코드 → { stock, available_stock }
+  let invPo = [];              // 발주 줄
+  let invMap = new Map();      // 쿠팡 옵션ID → [상품코드...]
+  let invCodeNames = new Map();// 상품코드 → 발주시트에 적힌 상품명 (연결 창에서 고를 때 보여줌)
+  let invFilter = 'urgent';
+  let invLinkTarget = null;
+
+  const invNorm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+  // 발주시트는 "[코드니처] 음식물싹캐처 / 그레이 [FWC]" 처럼 적혀 있어 옵션 부분을 뗀다.
+  const invBaseName = (s) => String(s || '').split(' / ')[0].trim();
+
+  // Supabase 는 한 번에 1,000줄까지만 준다. 발주시트는 1,800줄이 넘어 나눠 받아야 한다.
+  // 그냥 받으면 뒷줄이 조용히 잘려서 상품코드 사전에 구멍이 생긴다.
+  async function invFetchAll(table, columns) {
+    const SIZE = 1000;
+    const out = [];
+    for (let from = 0; ; from += SIZE) {
+      const { data, error } = await client.from(table).select(columns)
+        .order('id', { ascending: true }).range(from, from + SIZE - 1);
+      if (error) return { data: out, error };
+      out.push(...(data || []));
+      if (!data || data.length < SIZE) break;
+    }
+    return { data: out, error: null };
+  }
+
+  async function loadInventoryBoard() {
+    const [ciRes, piRes, poRes, mapRes] = await Promise.all([
+      client.from('coupang_inventory').select('*'),
+      client.from('product_inventory').select('product_id,stock,available_stock,synced_at'),
+      invFetchAll('purchase_orders', '*'),
+      client.from('coupang_product_map').select('option_id,ezadmin_code'),
+    ]);
+    // 표가 아직 없어도 화면이 죽지 않게 둔다.
+    invCoupang = ciRes.error ? [] : (ciRes.data || []);
+    invPo = poRes.error ? [] : (poRes.data || []);
+    if (ciRes.error) console.warn('쿠팡 재고를 불러오지 못했습니다:', ciRes.error.message);
+
+    invEz = new Map();
+    for (const r of (piRes.error ? [] : piRes.data || [])) invEz.set(r.product_id, r);
+
+    invMap = new Map();
+    for (const r of (mapRes.error ? [] : mapRes.data || [])) {
+      if (!invMap.has(r.option_id)) invMap.set(r.option_id, []);
+      invMap.get(r.option_id).push(r.ezadmin_code);
+    }
+
+    invCodeNames = new Map();
+    for (const r of invPo) {
+      if (r.ezadmin_code && !invCodeNames.has(r.ezadmin_code)) {
+        invCodeNames.set(r.ezadmin_code, invBaseName(r.product_name));
+      }
+    }
+    renderInventoryTable();
+  }
+
+  // 한 쿠팡 옵션에 이어진 상품코드들의 본사재고를 합친다.
+  // 세트라 코드가 둘 이상이면 가장 적은 쪽이 실제로 만들 수 있는 수량이다.
+  function invEzStock(codes) {
+    if (!codes || !codes.length) return null;
+    const vals = codes.map((c) => invEz.get(c)).filter(Boolean)
+      .map((r) => (r.available_stock != null ? Number(r.available_stock) : Number(r.stock)))
+      .filter((v) => Number.isFinite(v));
+    return vals.length ? Math.min(...vals) : null;
+  }
+
+  // 이어진 상품코드로 "아직 안 들어온" 발주 중 가장 빨리 들어올 건을 찾는다.
+  function invNextOrder(codes) {
+    if (!codes || !codes.length) return null;
+    const pend = invPo.filter((r) => !r.done && codes.includes(r.ezadmin_code));
+    if (!pend.length) return null;
+    const withEta = pend.filter((r) => r.eta).sort((a, b) => a.eta.localeCompare(b.eta));
+    return withEta[0] || pend[0];
+  }
+
+  function invRows() {
+    const today = new Date().toISOString().slice(0, 10);
+    return invCoupang.map((c) => {
+      const codes = invMap.get(c.option_id) || [];
+      const po = invNextOrder(codes);
+      const late = po && po.eta && po.eta < today;
+      return {
+        c,
+        codes,
+        ezStock: invEzStock(codes),
+        po,
+        late,
+        days: c.available_days == null ? null : Number(c.available_days),
+      };
+    });
+  }
+
+  function invMatchesFilter(r) {
+    if (invFilter === 'all') return true;
+    if (invFilter === 'unlinked') return !r.codes.length;
+    if (invFilter === 'incoming') return !!r.po;
+    // 지난 30일 판매가 있는 것만 "살아있는 상품"으로 본다.
+    const alive = Number(r.c.sold_30d) > 0;
+    if (invFilter === 'selling') return alive;
+    // 급한 것: 팔리고 있는데 품절이거나 소진이 2주 안인 것
+    return alive && (r.c.status === '품절' || (r.days != null && r.days <= 14));
+  }
+
+  function invNum(v) {
+    return v == null || v === '' ? '-' : Number(v).toLocaleString('ko-KR');
+  }
+
+  function renderInventoryTable() {
+    const body = document.getElementById('invTable');
+    if (!body) return;
+    const el = document.getElementById('invSearch');
+    const q = ((el && el.value) || '').trim().toLowerCase();
+
+    let rows = invRows().filter(invMatchesFilter);
+    if (q) {
+      rows = rows.filter((r) =>
+        `${r.c.product_name} ${r.c.option_name} ${r.codes.join(' ')}`.toLowerCase().includes(q));
+    }
+    // 소진이 임박한 순. 소진일수를 모르는 건 뒤로 보낸다.
+    rows.sort((a, b) => (a.days ?? 99999) - (b.days ?? 99999));
+
+    body.innerHTML = rows.length ? rows.map((r) => {
+      const c = r.c;
+      const statusCls = c.status === '품절' ? 'qt-badge-void'
+        : c.status === '품절임박' ? 'qt-badge-auto'
+        : c.status === '과잉재고' ? 'qt-badge-tier' : 'qt-badge-draft';
+      const daysCls = r.days == null ? '' : r.days <= 7 ? ' style="color:#dc2626;font-weight:700"'
+        : r.days <= 14 ? ' style="color:#d97706;font-weight:700"' : '';
+      return `
+      <tr>
+        <td>
+          <div>${escapeAttr(c.product_name || '')}</div>
+          <div class="qt-items-line">${escapeAttr(c.option_name || '')}
+            <span class="qt-badge ${statusCls}" style="margin-left:4px">${escapeAttr(c.status || '')}</span>
+            ${r.codes.length ? `<span class="qt-items-line">· ${escapeAttr(r.codes.join(', '))}</span>` : ''}</div>
+        </td>
+        <td class="num">${invNum(c.available)}${Number(c.incoming) > 0 ? `<div class="qt-items-line">입고중 ${invNum(c.incoming)}</div>` : ''}</td>
+        <td class="num">${invNum(c.sold_yesterday)}<div class="qt-items-line">30일 ${invNum(c.sold_30d)}</div></td>
+        <td class="num"${daysCls}>${r.days == null ? '-' : r.days + '일'}</td>
+        <td class="num">${r.codes.length ? invNum(r.ezStock) : '<span class="qt-items-line">연결 안 됨</span>'}</td>
+        <td>${r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-'}</td>
+        <td>${r.po && (r.po.eta || r.po.eta_text)
+              ? `<span${r.late ? ' style="color:#dc2626;font-weight:700"' : ''}>${escapeAttr(r.po.eta || r.po.eta_text)}</span>`
+                + (r.late ? '<div class="qt-items-line" style="color:#dc2626">예정일 지남</div>' : '')
+                + (r.po.order_qty ? `<div class="qt-items-line">발주 ${invNum(r.po.order_qty)}개</div>` : '')
+              : '-'}</td>
+        <td><button class="btn-mini" onclick="openInvLink('${escapeAttr(c.option_id)}')">${r.codes.length ? '연결 변경' : '연결'}</button></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="8" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
+
+    const all = invRows();
+    const note = document.getElementById('invNote');
+    if (note) {
+      const synced = invCoupang.map((r) => r.synced_at).filter(Boolean).sort().pop();
+      const forDate = invCoupang[0] ? invCoupang[0].collected_for : null;
+      note.textContent =
+        `${rows.length}건 보임 / 전체 ${all.length}건 · 연결 안 된 상품 ${all.filter((r) => !r.codes.length).length}건`
+        + (forDate ? ` · 판매량 ${forDate} 기준` : '')
+        + (synced ? ` · 마지막 수집 ${new Date(synced).toLocaleString('ko-KR')}` : '');
+    }
+  }
+  window.renderInventoryTable = renderInventoryTable;
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('#invFilterTabs .ra-filter-btn');
+    if (!btn) return;
+    invFilter = btn.dataset.invfilter;
+    document.querySelectorAll('#invFilterTabs .ra-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    renderInventoryTable();
+  });
+
+
+  // 상품명이 딱 하나의 상품코드와 맞는 것만 한 번에 이어 준다.
+  // 여러 코드가 걸리는 상품(옵션이 나뉜 것)은 건드리지 않고 사람이 고르게 둔다.
+  function invAutoLinkCandidates() {
+    const strip = (s) => String(s || '').replace(/^\s*\[[^\]]*\]\s*/, '');
+    const dict = new Map();
+    for (const r of invPo) {
+      if (!r.ezadmin_code) continue;
+      const k = invNorm(strip(invBaseName(r.product_name)));
+      if (!k) continue;
+      if (!dict.has(k)) dict.set(k, new Set());
+      dict.get(k).add(r.ezadmin_code);
+    }
+    const out = [];
+    for (const c of invCoupang) {
+      if ((invMap.get(c.option_id) || []).length) continue;
+      const s = dict.get(invNorm(strip(c.product_name)));
+      if (s && s.size === 1) out.push({ option_id: String(c.option_id), ezadmin_code: [...s][0], memo: c.product_name });
+    }
+    return out;
+  }
+
+  async function invAutoLink() {
+    const rows = invAutoLinkCandidates();
+    if (!rows.length) { alert('상품명으로 확실히 이을 수 있는 상품이 없습니다.'); return; }
+    const sample = rows.slice(0, 5).map((r) => `· ${r.memo} → ${r.ezadmin_code}`).join('\n');
+    if (!confirm(`상품명이 정확히 하나로 맞는 ${rows.length}건을 잇습니다.\n\n${sample}${rows.length > 5 ? '\n…' : ''}\n\n옵션이 여러 코드로 나뉜 상품은 건드리지 않습니다. 진행할까요?`)) return;
+    const { error } = await client.from('coupang_product_map').insert(rows);
+    if (error) { alert('연결하지 못했습니다: ' + error.message); return; }
+    await loadInventoryBoard();
+    alert(`${rows.length}건을 이었습니다.`);
+  }
+  window.invAutoLink = invAutoLink;
+  // ---- 쿠팡 상품 ↔ 이지어드민 상품코드 연결 ----
+  function openInvLink(optionId) {
+    const c = invCoupang.find((x) => String(x.option_id) === String(optionId));
+    if (!c) return;
+    invLinkTarget = c;
+    document.getElementById('invLinkWhat').textContent =
+      `${c.product_name} / ${c.option_name}` + (invMap.get(c.option_id)?.length ? ` — 지금 ${invMap.get(c.option_id).join(', ')} 에 연결됨` : ' — 아직 연결 안 됨');
+    document.getElementById('invLinkUnlink').style.display = invMap.get(c.option_id)?.length ? '' : 'none';
+    // 상품명을 미리 넣어 두면 대개 바로 후보가 뜬다.
+    document.getElementById('invLinkSearch').value = invBaseName(c.product_name).replace(/^\[[^\]]*\]\s*/, '');
+    renderInvLinkResults();
+    document.getElementById('invLinkOverlay').style.display = 'flex';
+  }
+  window.openInvLink = openInvLink;
+
+  function closeInvLink() {
+    document.getElementById('invLinkOverlay').style.display = 'none';
+    invLinkTarget = null;
+  }
+  window.closeInvLink = closeInvLink;
+
+  function renderInvLinkResults() {
+    const q = invNorm(document.getElementById('invLinkSearch').value);
+    const box = document.getElementById('invLinkResults');
+    if (!q) { box.innerHTML = '<tr><td class="gs-empty">상품명이나 S코드를 넣어보세요.</td></tr>'; return; }
+    const hits = [...invCodeNames.entries()]
+      .filter(([code, name]) => invNorm(name).includes(q) || code.toLowerCase().includes(q))
+      .slice(0, 30);
+    box.innerHTML = hits.length ? hits.map(([code, name]) => {
+      const st = invEz.get(code);
+      const stock = st ? (st.available_stock != null ? st.available_stock : st.stock) : null;
+      return `<tr>
+        <td>${escapeAttr(name)}<div class="qt-items-line">${escapeAttr(code)}${stock != null ? ` · 본사재고 ${invNum(stock)}` : ' · 본사재고 없음'}</div></td>
+        <td style="width:70px"><button class="btn-mini" onclick="linkInvProduct('${escapeAttr(code)}')">연결</button></td>
+      </tr>`;
+    }).join('') : '<tr><td class="gs-empty">찾는 상품이 없습니다.</td></tr>';
+  }
+  window.renderInvLinkResults = renderInvLinkResults;
+
+  async function linkInvProduct(code) {
+    if (!invLinkTarget) return;
+    const optionId = String(invLinkTarget.option_id);
+    const { error } = await client.from('coupang_product_map')
+      .insert([{ option_id: optionId, ezadmin_code: code, memo: invLinkTarget.product_name }]);
+    if (error && !/duplicate/i.test(error.message)) { alert('연결하지 못했습니다: ' + error.message); return; }
+    closeInvLink();
+    await loadInventoryBoard();
+  }
+  window.linkInvProduct = linkInvProduct;
+
+  async function unlinkInvProduct() {
+    if (!invLinkTarget) return;
+    const optionId = String(invLinkTarget.option_id);
+    if (!confirm('이 상품의 연결을 모두 해제할까요?')) return;
+    const { error } = await client.from('coupang_product_map').delete().eq('option_id', optionId);
+    if (error) { alert('해제하지 못했습니다: ' + error.message); return; }
+    closeInvLink();
+    await loadInventoryBoard();
+  }
+  window.unlinkInvProduct = unlinkInvProduct;
 
   // ==================== 재고 연동 (이지어드민) ====================
   let allEzadminInventoryRows = [];
