@@ -2138,7 +2138,6 @@
         <div class="nav-group">
           <div class="nav-label">물류</div>
           <div class="nav-item" id="navLogistics" onclick="switchView('logistics')"><span class="dot dot-pl"></span>물류 대시보드</div>
-          <div class="nav-item" id="navRestock" onclick="switchView('restock')"><span class="dot dot-pl"></span>쿠팡 재고</div>
           <div class="nav-item" id="navSampleSync" onclick="switchView('sample-sync')"><span class="dot dot-pl"></span>샘플연동</div>
         </div>
         <div class="nav-group">
@@ -2555,70 +2554,6 @@
               <tr><th>브랜드</th><th>상품명</th><th>물류지</th><th>택배사</th><th class="num">택배비</th><th class="num">합포가능수량</th><th>포장 단위</th><th class="num">완박 수량</th><th></th></tr>
             </thead>
             <tbody id="lgTable"></tbody>
-          </table>
-        </div>
-      </section>
-    </main>
-
-    <!-- 쿠팡 재고 화면만 글자를 키운다 (다른 화면 표에는 영향 없음) -->
-    <style>
-      #restockView table { font-size: 15px; }
-      #restockView th { font-size: 12px; }
-      #restockView th, #restockView td { padding: 12px 12px; text-align: center; }
-      /* 상품명만 왼쪽 정렬 — 긴 글이라 가운데로 두면 줄마다 시작점이 들쭉날쭉해진다 */
-      #restockView th:first-child, #restockView td:first-child { text-align: left; }
-      #restockView .panel-head h2 { font-size: 18px; }
-      #restockView .panel-note { font-size: 13px; }
-    </style>
-
-    <main class="main" id="restockView" style="display:none">
-      <div class="topbar">
-        <div>
-          <h1>쿠팡 재고</h1>
-          <div class="subtitle">쿠팡 로켓그로스 재고현황의 품절·품절임박 상품입니다. 쿠팡이 자동화 브라우저 접속을 막아 수집은 수동으로 하며, 불러오기는 마지막으로 수집된 값을 다시 읽어옵니다. 본사재고는 이지어드민에서 3시간마다 자동으로 갱신됩니다.</div>
-        </div>
-        <div class="topbar-right">
-          <span class="panel-note" id="rsUpdatedAt"></span>
-          <button type="button" class="btn-primary" id="rsRefreshBtn" onclick="loadRestock()">불러오기</button>
-        </div>
-      </div>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2>입고 신청 필요</h2>
-          <span class="panel-note" id="rsNeedNote"></span>
-        </div>
-        <div class="scroll-box">
-          <!-- 두 표의 전체 너비(860px)와 앞 세 칸 너비를 똑같이 맞춰, 세로줄이 어긋나지 않고
-               넓은 모니터에서도 값이 멀리 흩어지지 않게 한다 -->
-          <table style="width:100%; table-layout:fixed">
-            <colgroup>
-              <col style="width:26%"><col style="width:9%"><col style="width:11%">
-              <col style="width:10%"><col style="width:11%"><col style="width:13%"><col style="width:10%"><col style="width:10%">
-            </colgroup>
-            <thead>
-              <tr><th>상품</th><th>상태</th><th class="num">판매가능</th><th class="num">입고권장</th><th class="num">본사재고</th><th>권장입고일</th><th class="num">최근 7일</th><th class="num">최근 30일</th></tr>
-            </thead>
-            <tbody id="rsNeedTable"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2>입고중 (도착 대기)</h2>
-          <span class="panel-note" id="rsIncomingNote"></span>
-        </div>
-        <div class="scroll-box">
-          <table style="width:100%; table-layout:fixed">
-            <colgroup>
-              <col style="width:26%"><col style="width:9%"><col style="width:11%">
-              <col style="width:10%"><col style="width:44%">
-            </colgroup>
-            <thead>
-              <tr><th>상품</th><th>상태</th><th class="num">판매가능</th><th class="num">입고중</th><th>도착예정일</th></tr>
-            </thead>
-            <tbody id="rsIncomingTable"></tbody>
           </table>
         </div>
       </section>
@@ -6277,7 +6212,6 @@
     document.getElementById('productCostView').style.display = view === 'product-cost' ? '' : 'none';
     document.getElementById('logisticsView').style.display = view === 'logistics' ? '' : 'none';
     document.getElementById('sampleSyncView').style.display = view === 'sample-sync' ? '' : 'none';
-    document.getElementById('restockView').style.display = view === 'restock' ? '' : 'none';
     document.getElementById('reviewAlertsView').style.display = view === 'review-alerts' ? '' : 'none';
     document.getElementById('reviewTasksView').style.display = view === 'review-tasks' ? '' : 'none';
     document.getElementById('teamProcessView').style.display = view === 'team-process' ? '' : 'none';
@@ -6296,7 +6230,6 @@
     document.getElementById('navProductCost').classList.toggle('active', view === 'product-cost');
     document.getElementById('navLogistics').classList.toggle('active', view === 'logistics');
     document.getElementById('navSampleSync').classList.toggle('active', view === 'sample-sync');
-    document.getElementById('navRestock').classList.toggle('active', view === 'restock');
     document.getElementById('navReviewAlerts').classList.toggle('active', view === 'review-alerts');
     document.getElementById('navReviewTasks').classList.toggle('active', view === 'review-tasks');
     document.getElementById('navTeamProcess').classList.toggle('active', view === 'team-process');
@@ -6358,7 +6291,6 @@
     if (view === 'product-cost') loadProductCostData();
     if (view === 'logistics') { loadLogisticsData(); loadEzadminInventory(); }
     if (view === 'sample-sync') { loadSampleRequests(); setupSampleProductSelect(); loadSampleProductList(); }
-    if (view === 'restock') loadRestock();
     if (view === 'review-alerts') loadReviewAlerts();
     if (view === 'review-tasks') loadReviewTasks();
     if (view === 'team-schedule') loadTeamSchedule();
@@ -7318,154 +7250,6 @@
     const { error } = await client.from('product_logistics').delete().eq('id', id);
     if (error) { alert('삭제하지 못했습니다: ' + error.message); return; }
     loadLogisticsData();
-  }
-
-  // ==================== 재입고 타임라인 (쿠팡 로켓그로스) ====================
-  // 데이터는 사무실 PC의 로컬 도구(coupang-dashboard-tool)가 쿠팡 윙 화면을 읽어서
-  // coupang_restock 테이블에 올립니다. 이 화면은 읽기만 합니다.
-  const RESTOCK_BUFFER_DAYS = 2; // 소진예상일보다 며칠 앞당겨 권장할지
-
-  // 쿠팡 옵션ID → 이지어드민 상품코드. 이름이 서로 달라 자동으로 맞출 수 없어 직접 적어둔다.
-  // codes 가 둘 이상이면 세트 상품이라 가장 적은 재고를 본사재고로 본다(부족한 쪽이 병목).
-  const RESTOCK_EZ_MAP = {
-    '94837045688': ['S04977', 'S04978'], // 베개 2중 압축 세탁망, 그린+화이트 (그린+화이트 세트)
-    '94837045692': ['S04978'],           // 베개 2중 압축 세탁망, 화이트
-    '95911289377': ['S05614'],           // 목 라인 방패 세탁망, 화이트 L
-    '92378366787': ['S05215'],           // 그로우뮤즈 찰싹스, 남성용 블랙
-    '93468123471': ['S04917'],           // 킬파이어 가글 캔디 1개 (집중형)
-    '93468123473': ['S04917'],           // 킬파이어 가글 캔디 2개 (집중형)
-    '93129149485': ['S04893'],           // 통세탁 사계절 방수토퍼, 베이지 S/SS
-    '92859326184': ['S05159'],           // 데일리 풋쿠션 삭스 S 블랙  = 발목형 칼로리삭스 S 스탠다드 블랙
-    '92859326173': ['S05160'],           // 데일리 풋쿠션 삭스 S 화이트 = 발목형 칼로리삭스 S 스탠다드 화이트
-  };
-
-  let restockEzStock = {}; // 상품코드 → 가용재고
-
-  async function loadRestockEzStock() {
-    const codes = [...new Set(Object.values(RESTOCK_EZ_MAP).flat())];
-    if (!codes.length) return;
-    const { data, error } = await client
-      .from('product_inventory')
-      .select('product_id,available_stock,stock')
-      .in('product_id', codes);
-    if (error) return;
-    restockEzStock = {};
-    (data || []).forEach((r) => {
-      // 가용재고가 비어 있으면(예전 수동 업로드분) 재고로 대신한다
-      restockEzStock[r.product_id] = r.available_stock != null ? r.available_stock : r.stock;
-    });
-  }
-
-  function restockEzCell(optionId) {
-    const codes = RESTOCK_EZ_MAP[optionId];
-    if (!codes) return '<span style="color:#94a3b8;">미연결</span>';
-    const vals = codes.map((c) => restockEzStock[c]).filter((v) => v != null);
-    if (!vals.length) return '-';
-    const n = Math.min(...vals);
-    const color = n <= 0 ? '#dc2626' : n < 50 ? '#d97706' : '';
-    const label = Number(n).toLocaleString('ko-KR');
-    return color ? `<span style="color:${color};font-weight:600;">${label}</span>` : label;
-  }
-
-  function restockRecommendDate(syncedAt, availableDays) {
-    if (!syncedAt || availableDays == null) return '-';
-    const days = parseInt(availableDays, 10);
-    if (Number.isNaN(days)) return '-';
-    // 지금 당장 넣어야 하는 건이라 상태 배지와 같은 모양으로 눈에 띄게 한다
-    if (days <= RESTOCK_BUFFER_DAYS)
-      return '<span style="background:#d03b3b;color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:5px;display:inline-block;white-space:nowrap;">즉시</span>';
-    const base = new Date(syncedAt);
-    base.setDate(base.getDate() + days - RESTOCK_BUFFER_DAYS);
-    return base.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short' });
-  }
-
-  function restockNum(v) {
-    return v != null ? Number(v).toLocaleString('ko-KR') : '-';
-  }
-
-  // 로컬 도구 화면과 같은 배지 모양 (품절=빨강/흰글씨, 품절임박=노랑/검은글씨)
-  function restockStatusBadge(filter) {
-    if (!filter) return '-';
-    const style = filter === '품절'
-      ? 'background:#d03b3b;color:#fff'
-      : 'background:#fab219;color:#231a00';
-    return `<span style="${style};font-size:12px;font-weight:700;padding:4px 10px;border-radius:5px;display:inline-block;white-space:nowrap;">${filter}</span>`;
-  }
-
-  // "41개 (6일)" 형태로 보여준다
-  function restockAvailable(r) {
-    return `${restockNum(r.available)}개${r.available_days ? ` (${r.available_days})` : ''}`;
-  }
-
-  async function loadRestock() {
-    const updatedEl = document.getElementById('rsUpdatedAt');
-    const needNote = document.getElementById('rsNeedNote');
-    const incomingNote = document.getElementById('rsIncomingNote');
-    const [{ data, error }] = await Promise.all([
-      client.from('coupang_restock').select('*'),
-      loadRestockEzStock(), // 본사재고(이지어드민)도 같이 읽어둔다
-    ]);
-
-    if (error) {
-      updatedEl.innerHTML = '<span class="error">불러오지 못했습니다: ' + error.message + '</span>';
-      return;
-    }
-
-    const rows = data || [];
-    if (rows.length === 0) {
-      updatedEl.textContent = '';
-      needNote.textContent = '아직 수집된 데이터가 없습니다. 사무실 PC에서 로컬 도구를 실행해주세요.';
-      incomingNote.textContent = '';
-      document.getElementById('rsNeedTable').innerHTML = '';
-      document.getElementById('rsIncomingTable').innerHTML = '';
-      return;
-    }
-
-    // 수집 시각은 모든 행이 같지만, 혹시 섞여 있으면 가장 최근 것을 기준으로 삼는다
-    const syncedAt = rows.map(r => r.synced_at).filter(Boolean).sort().pop();
-    const hoursAgo = syncedAt ? (Date.now() - new Date(syncedAt).getTime()) / 36e5 : null;
-    const stale = hoursAgo != null && hoursAgo > 24;
-    updatedEl.innerHTML = syncedAt
-      ? `마지막 수집 ${new Date(syncedAt).toLocaleString('ko-KR')}` +
-        (stale ? ` <span class="error">(${Math.floor(hoursAgo / 24)}일 지남)</span>` : '')
-      : '';
-
-    const needRows = rows.filter(r => !(Number(r.incoming) > 0));
-    const incomingRows = rows.filter(r => Number(r.incoming) > 0);
-
-    needNote.textContent = `${needRows.length}개`;
-    document.getElementById('rsNeedTable').innerHTML = needRows.length
-      ? needRows.map(r => `
-        <tr>
-          <td>${r.label || r.option_id}</td>
-          <td>${restockStatusBadge(r.filter)}</td>
-          <td class="num">${restockAvailable(r)}</td>
-          <td class="num">${r.recommend || '-'}</td>
-          <td class="num">${restockEzCell(r.option_id)}</td>
-          <td>${restockRecommendDate(r.synced_at, r.available_days)}</td>
-          <td class="num">${restockNum(r.last_7d)}</td>
-          <td class="num">${restockNum(r.last_30d)}</td>
-        </tr>`).join('')
-      : '<tr><td colspan="8">입고 신청이 필요한 상품이 없습니다.</td></tr>';
-
-    incomingNote.textContent = `${incomingRows.length}개`;
-    document.getElementById('rsIncomingTable').innerHTML = incomingRows.length
-      ? incomingRows.map(r => {
-          // 앞으로 올 입고건이 없어 지난 날짜를 대신 보여주는 경우, 수집기가 "(지난 날짜)"를 붙여 보낸다
-          const arrival = r.arrival_date
-            ? r.arrival_date.replace('(지난 날짜)', '<span class="error">(지난 날짜 — 확인필요)</span>') +
-              (r.arrival_cancelled ? ' <span class="error">(취소된 건 — 확인필요)</span>' : '')
-            : '-';
-          return `
-        <tr>
-          <td>${r.label || r.option_id}</td>
-          <td>${restockStatusBadge(r.filter)}</td>
-          <td class="num">${restockAvailable(r)}</td>
-          <td class="num">${restockNum(r.incoming)}</td>
-          <td>${arrival}</td>
-        </tr>`;
-        }).join('')
-      : '<tr><td colspan="5">입고중인 상품이 없습니다.</td></tr>';
   }
 
   // ==================== 재고 연동 (이지어드민) ====================
