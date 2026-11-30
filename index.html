@@ -2531,13 +2531,15 @@
             <button type="button" class="ra-filter-btn" data-invfilter="incoming">입고 대기</button>
             <button type="button" class="ra-filter-btn" data-invfilter="unlinked">연결 필요</button>
             <button type="button" class="ra-filter-btn" data-invfilter="ez">본사재고</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="logistics">물류 정보</button>
             <button type="button" class="ra-filter-btn" data-invfilter="all">전체</button>
           </div>
           <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
-          <input type="search" id="invSearch" placeholder="상품명 · 옵션으로 찾기" oninput="renderInventoryTable()">
+          <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
+          <input type="search" id="invSearch" placeholder="상품명 · 옵션 · 브랜드 · 택배사로 찾기" oninput="renderInventoryTable()">
         </div>
         <div class="scroll-box" style="max-height:620px; overflow:auto;">
-          <table style="min-width:1180px">
+          <table style="min-width:1900px">
             <thead><tr>
               <th style="min-width:200px">상품명</th>
               <th style="min-width:130px">옵션</th>
@@ -2552,6 +2554,12 @@
               <th style="white-space:nowrap">공장 출고</th>
               <th style="white-space:nowrap">예상 입고</th>
               <th class="num" style="white-space:nowrap">발주</th>
+              <th style="white-space:nowrap">물류지</th>
+              <th style="white-space:nowrap">택배사</th>
+              <th class="num" style="white-space:nowrap">택배비</th>
+              <th class="num" style="white-space:nowrap">합포</th>
+              <th style="white-space:nowrap">포장 단위</th>
+              <th class="num" style="white-space:nowrap">완박</th>
               <th></th>
             </tr></thead>
             <tbody id="invTable"></tbody>
@@ -2579,26 +2587,6 @@
         </div>
       </div>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>상품별 물류 목록</h2>
-          <span class="panel-note" id="lgListNote"></span>
-        </div>
-        <div class="filter-group" style="margin-bottom: 12px;">
-          <input type="text" id="lgSearchInput" class="vendor-select" placeholder="상품명 검색" autocomplete="off">
-          <select id="lgBrandFilter" class="vendor-select"><option value="">브랜드 전체</option></select>
-          <select id="lgCenterFilter" class="vendor-select"><option value="">물류지 전체</option></select>
-          <select id="lgCourierFilter" class="vendor-select"><option value="">택배사 전체</option></select>
-        </div>
-        <div class="scroll-box">
-          <table>
-            <thead>
-              <tr><th>브랜드</th><th>상품명</th><th>물류지</th><th>택배사</th><th class="num">택배비</th><th class="num">합포가능수량</th><th>포장 단위</th><th class="num">완박 수량</th><th></th></tr>
-            </thead>
-            <tbody id="lgTable"></tbody>
-          </table>
-        </div>
-      </section>
     </main>
 
     <main class="main" id="reviewAlertsView" style="display:none">
@@ -7119,105 +7107,35 @@
     }).join('');
   }
 
-  // ==================== 물류 대시보드 ====================
+  // ==================== 물류 정보 (재고 현황 표에 함께 보여줌) ====================
+  // product_logistics 의 물류지·택배사·택배비·합포·포장단위·완박을 재고 현황 줄에 붙인다.
+  // 상품명(브랜드 대괄호 뗀 것)으로 맞추고, 안 맞으면 이어진 상품코드의 이름으로 한 번 더 찾는다.
+  // 어느 재고 줄에도 안 붙은 물류 정보는 「물류만」 줄로 따로 올린다.
   let allLogisticsRows = [];
-  let lgSearchQuery = '';
-  let lgBrandFilterValue = '';
   let lgCenterFilterValue = '';
-  let lgCourierFilterValue = '';
-  let lgFiltersInitDone = false;
 
   async function loadLogisticsData() {
-    const note = document.getElementById('lgListNote');
     const { data, error } = await client
       .from('product_logistics')
       .select('*')
       .order('brand', { ascending: true });
-    if (error) {
-      note.innerHTML = '<span class="error">불러오지 못했습니다: ' + error.message + '</span>';
-      return;
-    }
-    allLogisticsRows = data || [];
-    setupLgFilters();
-    renderLgTable();
+    if (error) console.warn('물류 정보를 불러오지 못했습니다:', error.message);
+    allLogisticsRows = error ? [] : (data || []);
+    setupLgCenterFilter();
+    renderInventoryTable();
   }
 
-  function setupLgFilters() {
-    const brandSelect = document.getElementById('lgBrandFilter');
-    const centerSelect = document.getElementById('lgCenterFilter');
-    const courierSelect = document.getElementById('lgCourierFilter');
-    const prevBrand = brandSelect.value;
-    const prevCenter = centerSelect.value;
-    const prevCourier = courierSelect.value;
-    const brands = Array.from(new Set(allLogisticsRows.map(r => r.brand).filter(Boolean))).sort();
+  function setupLgCenterFilter() {
+    const sel = document.getElementById('lgCenterFilter');
+    if (!sel) return;
     const centers = Array.from(new Set(allLogisticsRows.map(r => r.logistics_center).filter(Boolean))).sort();
-    const couriers = Array.from(new Set(allLogisticsRows.map(r => r.courier).filter(Boolean))).sort();
-    brandSelect.innerHTML = '<option value="">브랜드 전체</option>' + brands.map(b => `<option value="${escapeAttr(b)}">${b}</option>`).join('');
-    centerSelect.innerHTML = '<option value="">물류지 전체</option>' + centers.map(c => `<option value="${escapeAttr(c)}">${c}</option>`).join('');
-    courierSelect.innerHTML = '<option value="">택배사 전체</option>' + couriers.map(c => `<option value="${escapeAttr(c)}">${c}</option>`).join('');
-    brandSelect.value = brands.includes(prevBrand) ? prevBrand : '';
-    centerSelect.value = centers.includes(prevCenter) ? prevCenter : '';
-    courierSelect.value = couriers.includes(prevCourier) ? prevCourier : '';
-
-    if (lgFiltersInitDone) return;
-    lgFiltersInitDone = true;
-
-    document.getElementById('lgSearchInput').addEventListener('input', (e) => {
-      lgSearchQuery = e.target.value.trim().toLowerCase();
-      renderLgTable();
-    });
-    brandSelect.addEventListener('change', () => { lgBrandFilterValue = brandSelect.value; renderLgTable(); });
-    centerSelect.addEventListener('change', () => { lgCenterFilterValue = centerSelect.value; renderLgTable(); });
-    courierSelect.addEventListener('change', () => { lgCourierFilterValue = courierSelect.value; renderLgTable(); });
+    sel.innerHTML = '<option value="">물류지 전체</option>' + centers.map(c => `<option value="${escapeAttr(c)}">${escapeAttr(c)}</option>`).join('');
+    if (!centers.includes(lgCenterFilterValue)) lgCenterFilterValue = '';
+    sel.value = lgCenterFilterValue;
   }
 
-  function renderLgTable() {
-    const q = lgSearchQuery;
-    const rows = allLogisticsRows.filter(r => {
-      if (lgBrandFilterValue && r.brand !== lgBrandFilterValue) return false;
-      if (lgCenterFilterValue && r.logistics_center !== lgCenterFilterValue) return false;
-      if (lgCourierFilterValue && r.courier !== lgCourierFilterValue) return false;
-      if (q) {
-        const hay = `${r.product_name || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    document.getElementById('lgListNote').textContent = `${rows.length.toLocaleString('ko-KR')}개 표시 중 (전체 ${allLogisticsRows.length.toLocaleString('ko-KR')}개)`;
-
-    document.getElementById('lgTable').innerHTML = rows.map(r => `
-        <tr>
-          <td>${r.brand || ''}</td>
-          <td>${r.product_name || ''}</td>
-          <td>
-            <input type="text" class="inline-edit" value="${escapeAttr(r.logistics_center || '')}"
-              onchange="updateLogisticsField(${r.id}, 'logistics_center', this.value)">
-          </td>
-          <td>
-            <input type="text" class="inline-edit" value="${escapeAttr(r.courier || '')}"
-              onchange="updateLogisticsField(${r.id}, 'courier', this.value)">
-          </td>
-          <td class="num">
-            <input type="number" class="inline-edit num" min="0" value="${r.delivery_fee != null ? r.delivery_fee : ''}"
-              onchange="updateLogisticsField(${r.id}, 'delivery_fee', this.value)">
-          </td>
-          <td class="num">
-            <input type="number" class="inline-edit num" min="0" value="${r.combo_qty != null ? r.combo_qty : ''}"
-              onchange="updateLogisticsField(${r.id}, 'combo_qty', this.value)">
-          </td>
-          <td>
-            <input type="text" class="inline-edit" value="${escapeAttr(r.pack_unit || '')}"
-              onchange="updateLogisticsField(${r.id}, 'pack_unit', this.value)">
-          </td>
-          <td class="num">
-            <input type="number" class="inline-edit num" min="0" value="${r.full_box_qty != null ? r.full_box_qty : ''}"
-              onchange="updateLogisticsField(${r.id}, 'full_box_qty', this.value)">
-          </td>
-          <td><button class="btn-danger" onclick="deleteLogisticsRow(${r.id})">삭제</button></td>
-        </tr>
-      `).join('');
-  }
+  function setLgCenterFilter(v) { lgCenterFilterValue = v || ''; renderInventoryTable(); }
+  window.setLgCenterFilter = setLgCenterFilter;
 
   async function updateLogisticsField(id, field, rawValue) {
     let value = String(rawValue).trim();
@@ -7228,14 +7146,51 @@
     }
     const { error } = await client.from('product_logistics').update({ [field]: value }).eq('id', id);
     if (error) { alert('수정하지 못했습니다: ' + error.message); return; }
-    loadLogisticsData();
+    const row = allLogisticsRows.find(r => r.id === id);
+    if (row) row[field] = value;
+    if (field === 'logistics_center') setupLgCenterFilter();
   }
+  window.updateLogisticsField = updateLogisticsField;
 
   async function deleteLogisticsRow(id) {
     if (!confirm('이 상품 물류 정보를 삭제할까요?')) return;
     const { error } = await client.from('product_logistics').delete().eq('id', id);
     if (error) { alert('삭제하지 못했습니다: ' + error.message); return; }
     loadLogisticsData();
+  }
+  window.deleteLogisticsRow = deleteLogisticsRow;
+
+  const lgKey = (s) => invNorm(String(s || '').replace(/^\s*\[[^\]]*\]\s*/, ''));
+
+  function invLgIndex() {
+    const full = new Map(), base = new Map();
+    for (const l of allLogisticsRows) {
+      const k = lgKey(l.product_name), b = lgKey(invBaseName(l.product_name));
+      if (k && !full.has(k)) full.set(k, l);
+      if (b && !base.has(b)) base.set(b, l);
+    }
+    return { full, base };
+  }
+
+  function invFindLg(idx, used, name, codes) {
+    const names = [name, ...codes.map(c => invCodeNames.get(c)).filter(Boolean)];
+    for (const n of names) {
+      const l = idx.full.get(lgKey(n)) || idx.full.get(lgKey(invBaseName(n)));
+      if (l) return l;
+    }
+    for (const n of names) {
+      const l = idx.base.get(lgKey(invBaseName(n)));
+      if (l && !used.has(l.id)) return l;
+    }
+    return null;
+  }
+
+  // 물류 칸 6개. 물류 정보가 붙은 줄만 고칠 수 있다.
+  function invLgCells(l) {
+    if (!l) return '<td>-</td><td>-</td><td class="num">-</td><td class="num">-</td><td>-</td><td class="num">-</td>';
+    const txt = (f, w) => `<td><input type="text" class="inline-edit" style="width:${w}px" value="${escapeAttr(l[f] || '')}" onchange="updateLogisticsField(${l.id}, '${f}', this.value)"></td>`;
+    const num = (f) => `<td class="num"><input type="number" class="inline-edit num" style="width:70px" min="0" value="${l[f] != null ? l[f] : ''}" onchange="updateLogisticsField(${l.id}, '${f}', this.value)"></td>`;
+    return txt('logistics_center', 90) + txt('courier', 100) + num('delivery_fee') + num('combo_qty') + txt('pack_unit', 60) + num('full_box_qty');
   }
 
   // ==================== 재고 현황 (쿠팡 + 본사재고 + 발주 일정) ====================
@@ -7380,11 +7335,30 @@
         days: null,
       });
     }
+
+    // 물류 정보를 붙인다. 정확히 맞는 이름부터 쓰고, 옵션만 다른 이름은 한 줄에 한 번만 쓴다.
+    const idx = invLgIndex();
+    const used = new Set();
+    for (const r of rows) {
+      r.lg = invFindLg(idx, used, r.name, r.codes);
+      if (r.lg) used.add(r.lg.id);
+    }
+    // 어느 재고 줄에도 안 붙은 물류 정보는 따로 올린다.
+    for (const l of allLogisticsRows) {
+      if (used.has(l.id)) continue;
+      rows.push({
+        kind: 'lg', c: { option_id: null, status: '' }, codes: [],
+        name: l.product_name || '', option: '', suspended: false,
+        ezStock: null, po: null, late: false, days: null, lg: l,
+      });
+    }
     return rows;
   }
 
   function invMatchesFilter(r) {
+    if (lgCenterFilterValue && !(r.lg && r.lg.logistics_center === lgCenterFilterValue)) return false;
     if (invFilter === 'all') return true;
+    if (invFilter === 'logistics') return !!r.lg;
     if (invFilter === 'ez') return r.kind === 'ez';
     if (invFilter === 'incoming') return !!r.po;
     // 아래 보기들은 "지금 파는 쿠팡 상품"만 다룬다.
@@ -7412,12 +7386,16 @@
     let rows = invRows().filter(invMatchesFilter);
     if (q) {
       rows = rows.filter((r) =>
-        (r.name + ' ' + r.option + ' ' + r.codes.join(' ')).toLowerCase().includes(q));
+        (r.name + ' ' + r.option + ' ' + r.codes.join(' ')
+          + (r.lg ? ' ' + [r.lg.brand, r.lg.product_name, r.lg.logistics_center, r.lg.courier, r.lg.pack_unit].join(' ') : '')
+        ).toLowerCase().includes(q));
     }
+    const kindOrder = { coupang: 0, ez: 1, lg: 2 };
     // 쿠팡 상품은 소진이 임박한 순, 본사재고만 있는 상품은 그 뒤에 재고 많은 순.
     // 소진일수를 모르는 건 재고가 많은 쪽을 위로 올린다.
     rows.sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind === 'coupang' ? -1 : 1;
+      if (a.kind !== b.kind) return kindOrder[a.kind] - kindOrder[b.kind];
+      if (a.kind === 'lg') return String(a.lg.brand || '').localeCompare(String(b.lg.brand || '')) || a.name.localeCompare(b.name);
       if (a.kind === 'ez') return (b.ezStock == null ? -1 : b.ezStock) - (a.ezStock == null ? -1 : a.ezStock);
       if (a.suspended !== b.suspended) return a.suspended ? 1 : -1;
       const ad = a.days, bd = b.days;
@@ -7429,9 +7407,10 @@
 
     body.innerHTML = rows.length ? rows.map((r) => {
       const c = r.c;
-      const label = r.kind === 'ez' ? '본사만' : (r.suspended ? '판매중지' : (c.status || ''));
+      const label = r.kind === 'ez' ? '본사만' : r.kind === 'lg' ? '물류만' : (r.suspended ? '판매중지' : (c.status || ''));
+      const noCou = r.kind !== 'coupang';
       const statusCls = r.suspended ? 'qt-badge-void'
-        : r.kind === 'ez' ? 'qt-badge-draft'
+        : noCou ? 'qt-badge-draft'
         : c.status === '품절' ? 'qt-badge-void'
         : c.status === '품절임박' ? 'qt-badge-auto'
         : c.status === '과잉재고' ? 'qt-badge-tier' : 'qt-badge-draft';
@@ -7445,23 +7424,26 @@
         '<td>' + escapeAttr(r.name) + '</td>',
         '<td>' + escapeAttr(r.option) + '</td>',
         '<td>' + (label ? '<span class="qt-badge ' + statusCls + '">' + escapeAttr(label) + '</span>' : '') + '</td>',
-        '<td class="num">' + (r.kind === 'ez' ? '-' : invNum(c.available)) + '</td>',
-        '<td class="num">' + (r.kind === 'ez' ? '-' : invNum(c.incoming)) + '</td>',
-        '<td class="num">' + (r.kind === 'ez' ? '-' : invNum(c.sold_yesterday)) + '</td>',
-        '<td class="num">' + (r.kind === 'ez' ? '-' : invNum(c.sold_30d)) + '</td>',
+        '<td class="num">' + (noCou ? '-' : invNum(c.available)) + '</td>',
+        '<td class="num">' + (noCou ? '-' : invNum(c.incoming)) + '</td>',
+        '<td class="num">' + (noCou ? '-' : invNum(c.sold_yesterday)) + '</td>',
+        '<td class="num">' + (noCou ? '-' : invNum(c.sold_30d)) + '</td>',
         '<td class="num"' + daysCls + '>' + (r.days == null ? '-' : r.days + '일') + '</td>',
         '<td>' + (escapeAttr(r.codes.join(', ')) || '<span class="qt-items-line">연결 안 됨</span>') + '</td>',
         '<td class="num">' + (r.codes.length ? invNum(r.ezStock) : '-') + '</td>',
         '<td>' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
         '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
         '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-') + '</td>',
-        '<td>' + (r.kind === 'coupang'
+        invLgCells(r.lg),
+        '<td style="white-space:nowrap">' + (r.kind === 'coupang'
           ? '<button class="btn-mini" onclick="openInvLink(\'' + escapeAttr(c.option_id) + '\')">'
             + (r.codes.length ? '연결 변경' : '연결') + '</button>'
+          : r.kind === 'lg'
+          ? '<button class="btn-danger" onclick="deleteLogisticsRow(' + r.lg.id + ')">삭제</button>'
           : '') + '</td>',
         '</tr>',
       ].join('');
-    }).join('') : '<tr><td colspan="14" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
+    }).join('') : '<tr><td colspan="20" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
 
     const all = invRows();
     const cou = all.filter((r) => r.kind === 'coupang');
@@ -7474,6 +7456,7 @@
         rows.length + '건 보임 · 쿠팡 판매중 ' + (cou.length - susp) + '건'
         + (susp ? ' (판매중지 ' + susp + '건은 「전체」에서만)' : '')
         + ' · 본사재고 ' + invEz.size + '건'
+        + (allLogisticsRows.length ? ' · 물류 정보 ' + allLogisticsRows.length + '건 (재고와 안 이어진 ' + all.filter((r) => r.kind === 'lg').length + '건은 「물류만」)' : '')
         + ' · 연결 안 된 쿠팡 상품 ' + cou.filter((r) => !r.suspended && !r.codes.length).length + '건'
         + (forDate ? ' · 판매량 ' + forDate + ' 기준' : '')
         + (synced ? ' · 마지막 수집 ' + new Date(synced).toLocaleString('ko-KR') : '');
