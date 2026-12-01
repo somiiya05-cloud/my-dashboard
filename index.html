@@ -7236,7 +7236,7 @@
   async function loadInventoryBoard() {
     const [ciRes, piRes, poRes, mapRes, costRes] = await Promise.all([
       invFetchAll('coupang_inventory', '*', 'option_id'),
-      client.from('product_inventory').select('product_id,stock,available_stock,synced_at'),
+      client.from('product_inventory').select('product_id,stock,available_stock,product_name,options,supply_name,synced_at'),
       invFetchAll('purchase_orders', '*'),
       client.from('coupang_product_map').select('option_id,ezadmin_code'),
       client.from('product_cost').select('product_code,brand,product_name'),
@@ -7263,12 +7263,18 @@
       invMap.get(r.option_id).push(r.ezadmin_code);
     }
 
-    // 상품코드 -> 이름. 발주시트 이름을 깔고, 원가표에 있으면 그것으로 덮는다.
+    // 상품코드 -> 이름. 이지어드민 이름을 맨 밑에 깔고, 발주시트, 원가표 순으로 덮는다.
+    // 이지어드민 이름이 밑에 있어야 발주시트·원가표 어디에도 없는 상품(코드만 있던 94건)이
+    // 이름을 얻는다. 사람이 쓰는 이름은 발주시트·원가표 쪽이 더 다듬어져 있어 위에 둔다.
     invCodeNames = new Map();
+    for (const [code, r] of invEz) {
+      if (r.product_name) invCodeNames.set(code, invBaseName(r.product_name));
+    }
+    const poNamed = new Set();
     for (const r of invPo) {
-      if (r.ezadmin_code && !invCodeNames.has(r.ezadmin_code)) {
-        invCodeNames.set(r.ezadmin_code, invBaseName(r.product_name));
-      }
+      if (!r.ezadmin_code || poNamed.has(r.ezadmin_code)) continue;
+      poNamed.add(r.ezadmin_code);
+      invCodeNames.set(r.ezadmin_code, invBaseName(r.product_name));
     }
     for (const r of (costRes.error ? [] : costRes.data || [])) {
       if (r.product_code && r.product_name) invCodeNames.set(r.product_code, r.product_name);
@@ -7356,7 +7362,8 @@
         c: { option_id: null, status: '', synced_at: r.synced_at },
         codes: [code],
         name: invCodeNames.get(code) || code,
-        option: '',
+        // 이지어드민은 색상·사이즈를 따로 적는다. 같은 이름이 여러 줄일 때 이게 있어야 구분된다.
+        option: r.options || '',
         suspended: false,
         ezStock: Number.isFinite(stock) ? stock : null,
         po,
@@ -7658,22 +7665,24 @@
     const words = [...new Set(String(raw).split(/[\s/_\-,]+/).map(invNorm).filter((w) => w.length >= 2))];
     const scored = [];
     for (const [code, name] of invCodeNames) {
-      const n = invNorm(name);
+      // 옵션(색상·사이즈)도 같이 본다. 한 상품이 코드 열 개로 갈린 경우 이름만으론 못 고른다.
+      const opt = (invEz.get(code) || {}).options || '';
+      const n = invNorm(name + ' ' + opt);
       let score = 0;
       if (n.includes(q)) score += 100;                       // 통째로 맞으면 가장 위로
       if (code.toLowerCase().includes(String(raw).trim().toLowerCase())) score += 100;
       for (const w of words) if (n.includes(w)) score += 1;
-      if (score > 0) scored.push({ code, name, score, hasStock: invEz.has(code) });
+      if (score > 0) scored.push({ code, name, opt, score, hasStock: invEz.has(code) });
     }
     // 본사재고가 있는 코드를 먼저 보여준다. 없는 코드는 이어 봐야 재고가 안 붙는다.
     scored.sort((a, b) => (b.hasStock - a.hasStock) || (b.score - a.score) || a.code.localeCompare(b.code));
-    const hits = scored.slice(0, 30).map((h) => [h.code, h.name]);
+    const hits = scored.slice(0, 30);
 
-    box.innerHTML = hits.length ? hits.map(([code, name]) => {
+    box.innerHTML = hits.length ? hits.map(({ code, name, opt }) => {
       const st = invEz.get(code);
       const stock = st ? (st.available_stock != null ? st.available_stock : st.stock) : null;
       return `<tr>
-        <td>${escapeAttr(name)}<div class="qt-items-line">${escapeAttr(code)}${stock != null ? ` · 본사재고 ${invNum(stock)}` : ' · 본사재고 없음'}</div></td>
+        <td>${escapeAttr(name)}${opt ? ` <span class="qt-items-line">${escapeAttr(opt)}</span>` : ''}<div class="qt-items-line">${escapeAttr(code)}${stock != null ? ` · 본사재고 ${invNum(stock)}` : ' · 본사재고 없음'}</div></td>
         <td style="width:70px"><button class="btn-mini" onclick="linkInvProduct('${escapeAttr(code)}')">연결</button></td>
       </tr>`;
     }).join('') : '<tr><td class="gs-empty">찾는 상품이 없습니다.</td></tr>';
