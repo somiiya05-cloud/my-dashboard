@@ -2538,7 +2538,9 @@
           <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
           <input type="search" id="invSearch" placeholder="상품명 · 옵션 · 브랜드 · 택배사로 찾기" oninput="renderInventoryTable()">
         </div>
-        <div class="scroll-box" style="max-height:620px; overflow:auto;">
+        <!-- 세로로는 자르지 않는다. 표가 길어도 페이지째 내려 보는 쪽이 읽기 편하다.
+           (가로는 칸이 많아 좁은 화면에서 밀어 봐야 하므로 auto 로 둔다) -->
+        <div class="scroll-box" style="max-height:none; overflow-x:auto; overflow-y:visible;">
           <table style="min-width:1900px">
             <thead><tr>
               <th style="min-width:200px">상품명</th>
