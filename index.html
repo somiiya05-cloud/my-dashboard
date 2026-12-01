@@ -7275,13 +7275,35 @@
     renderInventoryTable();
   }
 
-  // 한 쿠팡 옵션에 이어진 상품코드들의 본사재고를 합친다.
-  // 세트라 코드가 둘 이상이면 가장 적은 쪽이 실제로 만들 수 있는 수량이다.
+  // 발주시트 상품명 끝의 품번을 꺼낸다. "W_[라스마] 난방 수면돔 / [NSD]" → "NSD"
+  function invPartNo(code) {
+    for (const r of invPo) {
+      if (r.ezadmin_code !== code) continue;
+      const m = String(r.product_name || '').match(/\[([^\]]+)\]\s*$/);
+      if (m) return m[1].trim().toUpperCase();
+    }
+    return null;
+  }
+
+  // 한 쿠팡 옵션에 이어진 상품코드들의 본사재고를 낸다.
+  //
+  // 코드가 둘 이상인 경우가 두 가지인데, 계산이 정반대다. 품번으로 가른다.
+  //   · 같은 품번  = 같은 물건을 창고별로 쪼갠 것  → 합친다
+  //     예) 난방 수면돔 W_05359 + A_05840, 둘 다 [NSD]
+  //   · 다른 품번  = 한 세트를 이루는 서로 다른 물건 → 가장 적은 쪽이 만들 수 있는 수량
+  //     예) 베개 세탁망 "그린+화이트" = S04977 [CLP-A] + S04978 [CLP-B]
   function invEzStock(codes) {
     if (!codes || !codes.length) return null;
-    const vals = codes.map((c) => invEz.get(c)).filter(Boolean)
-      .map((r) => (r.available_stock != null ? Number(r.available_stock) : Number(r.stock)))
-      .filter((v) => Number.isFinite(v));
+    const groups = new Map();
+    for (const c of codes) {
+      const r = invEz.get(c);
+      if (!r) continue;
+      const v = r.available_stock != null ? Number(r.available_stock) : Number(r.stock);
+      if (!Number.isFinite(v)) continue;
+      const key = invPartNo(c) || `code:${c}`;   // 품번을 모르면 코드 자체를 한 묶음으로
+      groups.set(key, (groups.get(key) || 0) + v);
+    }
+    const vals = [...groups.values()];
     return vals.length ? Math.min(...vals) : null;
   }
 
