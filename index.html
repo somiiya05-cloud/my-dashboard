@@ -7475,23 +7475,61 @@
   });
 
 
+  // 쿠팡과 이지어드민은 브랜드를 다르게 적는다.
+  // 쿠팡 "빠이러스 킬파이어 명품치약"  /  이지어드민 "[빠이러스] 킬파이어 명품치약"
+  // 그래서 맨 앞 브랜드를 떼고 비교해야 같은 상품인 줄 안다.
+  // (원가표에는 여는 괄호가 빠진 "코드니처] 방수 베개커버" 같은 줄도 있어 그것도 떼 준다)
+  function invBrandList() {
+    const out = new Set();
+    for (const r of invPo) if (r.brand) out.add(String(r.brand).trim());
+    for (const n of invCodeNames.values()) {
+      const m = String(n || '').match(/^\s*\[?([^\]]{2,12})\]/);
+      if (m) out.add(m[1].trim());
+    }
+    return [...out].filter((b) => b && b.length >= 2).sort((a, b) => b.length - a.length);
+  }
+
+  function invStripBrand(s, brands) {
+    let t = String(s || '').trim()
+      .replace(/^\s*\[[^\]]*\]\s*/, '')          // [브랜드]
+      .replace(/^\s*[^[\]/]{2,12}\]\s*/, '')     // 괄호가 깨진 "브랜드]"
+      .trim();
+    for (const b of (brands || [])) {
+      if (t.startsWith(b)) { t = t.slice(b.length).trim(); break; }
+    }
+    return t.replace(/^[-_\s]+/, '');
+  }
+
   // 상품명이 딱 하나의 상품코드와 맞는 것만 한 번에 이어 준다.
   // 여러 코드가 걸리는 상품(옵션이 나뉜 것)은 건드리지 않고 사람이 고르게 둔다.
+  // 틀린 연결은 엉뚱한 본사재고를 조용히 보여주므로, 애매하면 잇지 않는 쪽이 낫다.
   function invAutoLinkCandidates() {
-    const strip = (s) => String(s || '').replace(/^\s*\[[^\]]*\]\s*/, '');
+    const brands = invBrandList();
+    const base = (s) => invNorm(invStripBrand(String(s || '').split(' / ')[0], brands));
+
+    // 사전은 원가표와 발주시트를 모두 쓰되, 지금 본사재고에 있는 코드만 담는다.
+    // 예전 코드 체계로 남은 줄을 이어 봐야 재고가 안 붙는다.
     const dict = new Map();
-    for (const r of invPo) {
-      if (!r.ezadmin_code) continue;
-      const k = invNorm(strip(invBaseName(r.product_name)));
-      if (!k) continue;
+    const add = (code, name) => {
+      if (!code || !invEz.has(code)) return;
+      const k = base(name);
+      if (!k) return;
       if (!dict.has(k)) dict.set(k, new Set());
-      dict.get(k).add(r.ezadmin_code);
-    }
+      dict.get(k).add(code);
+    };
+    for (const [code, name] of invCodeNames) add(code, name);
+    for (const r of invPo) add(r.ezadmin_code, invBaseName(r.product_name));
+
     const out = [];
     for (const c of invCoupang) {
+      if (c.is_suspended) continue;                       // 판매중지 리스팅은 잇지 않는다
       if ((invMap.get(c.option_id) || []).length) continue;
-      const s = dict.get(invNorm(strip(c.product_name)));
-      if (s && s.size === 1) out.push({ option_id: String(c.option_id), ezadmin_code: [...s][0], memo: c.product_name });
+      const k = base(c.product_name);
+      if (!k) continue;
+      const s = dict.get(k);
+      if (s && s.size === 1) {
+        out.push({ option_id: String(c.option_id), ezadmin_code: [...s][0], memo: `${c.product_name} / ${c.option_name || ''}` });
+      }
     }
     return out;
   }
@@ -7515,8 +7553,9 @@
     document.getElementById('invLinkWhat').textContent =
       `${c.product_name} / ${c.option_name}` + (invMap.get(c.option_id)?.length ? ` — 지금 ${invMap.get(c.option_id).join(', ')} 에 연결됨` : ' — 아직 연결 안 됨');
     document.getElementById('invLinkUnlink').style.display = invMap.get(c.option_id)?.length ? '' : 'none';
-    // 상품명을 미리 넣어 두면 대개 바로 후보가 뜬다.
-    document.getElementById('invLinkSearch').value = invBaseName(c.product_name).replace(/^\[[^\]]*\]\s*/, '');
+    // 상품명을 미리 넣어 두면 대개 바로 후보가 뜬다. 브랜드는 떼고 넣는다
+    // (쿠팡은 "그로우뮤즈 찰싹스", 이지어드민은 "[그로우뮤즈] 찰싹스" 라 그대로 넣으면 안 걸린다)
+    document.getElementById('invLinkSearch').value = invStripBrand(invBaseName(c.product_name), invBrandList());
     renderInvLinkResults();
     document.getElementById('invLinkOverlay').style.display = 'flex';
   }
@@ -7529,12 +7568,27 @@
   window.closeInvLink = closeInvLink;
 
   function renderInvLinkResults() {
-    const q = invNorm(document.getElementById('invLinkSearch').value);
+    const raw = document.getElementById('invLinkSearch').value;
+    const q = invNorm(raw);
     const box = document.getElementById('invLinkResults');
     if (!q) { box.innerHTML = '<tr><td class="gs-empty">상품명이나 S코드를 넣어보세요.</td></tr>'; return; }
-    const hits = [...invCodeNames.entries()]
-      .filter(([code, name]) => invNorm(name).includes(q) || code.toLowerCase().includes(q))
-      .slice(0, 30);
+
+    // 이름이 통째로 같은 일은 드물다. 쿠팡 "찰싹스_여성용" ↔ 이지어드민 "찰싹스 여자양말-R" 처럼
+    // 한 낱말만 겹치는 게 보통이라, 낱말 단위로 점수를 매겨 많이 겹치는 것부터 보여준다.
+    const words = [...new Set(String(raw).split(/[\s/_\-,]+/).map(invNorm).filter((w) => w.length >= 2))];
+    const scored = [];
+    for (const [code, name] of invCodeNames) {
+      const n = invNorm(name);
+      let score = 0;
+      if (n.includes(q)) score += 100;                       // 통째로 맞으면 가장 위로
+      if (code.toLowerCase().includes(String(raw).trim().toLowerCase())) score += 100;
+      for (const w of words) if (n.includes(w)) score += 1;
+      if (score > 0) scored.push({ code, name, score, hasStock: invEz.has(code) });
+    }
+    // 본사재고가 있는 코드를 먼저 보여준다. 없는 코드는 이어 봐야 재고가 안 붙는다.
+    scored.sort((a, b) => (b.hasStock - a.hasStock) || (b.score - a.score) || a.code.localeCompare(b.code));
+    const hits = scored.slice(0, 30).map((h) => [h.code, h.name]);
+
     box.innerHTML = hits.length ? hits.map(([code, name]) => {
       const st = invEz.get(code);
       const stock = st ? (st.available_stock != null ? st.available_stock : st.stock) : null;
