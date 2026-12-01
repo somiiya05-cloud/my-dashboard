@@ -7315,10 +7315,17 @@
     return vals.length ? Math.min(...vals) : null;
   }
 
+  // 아직 안 들어온 발주인지 가린다.
+  //
+  // 「입고 완료」 체크(done)만 믿으면 안 된다. 잔여가 몇 개 남았다고 체크를 안 하고 넘어간 줄이
+  // 수두룩해서, 3월에 1,000개 발주해 996개 받은 건이 반년 넘게 「입고 대기」에 서 있었다.
+  // 실입고일이 적혀 있으면 들어온 것이다 — 그걸로 가른다. (2026-12-01 기준 30줄이 이 경우)
+  const invPending = (r) => !r.done && !r.actual_in;
+
   // 이어진 상품코드로 "아직 안 들어온" 발주 중 가장 빨리 들어올 건을 찾는다.
   function invNextOrder(codes) {
     if (!codes || !codes.length) return null;
-    const pend = invPo.filter((r) => !r.done && codes.includes(r.ezadmin_code));
+    const pend = invPo.filter((r) => invPending(r) && codes.includes(r.ezadmin_code));
     if (!pend.length) return null;
     const withEta = pend.filter((r) => r.eta).sort((a, b) => a.eta.localeCompare(b.eta));
     return withEta[0] || pend[0];
