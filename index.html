@@ -2526,13 +2526,15 @@
         </div>
         <div class="qt-toolbar">
           <div class="ra-filter-tabs" id="invFilterTabs">
+            <!-- 앞쪽 다섯은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다. -->
             <button type="button" class="ra-filter-btn active" data-invfilter="urgent">급한 것</button>
             <button type="button" class="ra-filter-btn" data-invfilter="selling">판매중</button>
             <button type="button" class="ra-filter-btn" data-invfilter="incoming">입고 대기</button>
             <button type="button" class="ra-filter-btn" data-invfilter="unlinked">연결 필요</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="all">쿠팡 전체</button>
+            <span aria-hidden="true" style="width:1px;align-self:stretch;margin:4px 6px;background:#e5e7eb"></span>
             <button type="button" class="ra-filter-btn" data-invfilter="ez">본사재고</button>
             <button type="button" class="ra-filter-btn" data-invfilter="logistics">물류 정보</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="all">전체</button>
           </div>
           <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
           <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
@@ -7339,14 +7341,17 @@
       });
     }
 
-    // 쿠팡에 이어지지 않은 본사재고 상품도 같은 표에 올린다.
+    // 본사재고는 쿠팡과 따로 보는 표이므로 이지어드민에 있는 상품을 전부 올린다.
+    // (예전엔 "쿠팡에 안 이어진 것"만 올렸는데, 그러면 본사재고를 보러 와서
+    //  정작 잘 팔리는 상품의 본사 수량은 못 보는 꼴이 된다)
+    // 쿠팡에 이어진 코드는 표시해 둔다 — 물류 보기에서 한 상품이 두 번 나오지 않게 쓴다.
     const linked = new Set();
     for (const list of invMap.values()) for (const code of list) linked.add(code);
+    const ezRows = [];
     for (const [code, r] of invEz) {
-      if (linked.has(code)) continue;
       const stock = r.available_stock != null ? Number(r.available_stock) : Number(r.stock);
       const po = invNextOrder([code]);
-      rows.push({
+      ezRows.push({
         kind: 'ez',
         c: { option_id: null, status: '', synced_at: r.synced_at },
         codes: [code],
@@ -7357,16 +7362,27 @@
         po,
         late: !!(po && po.eta && po.eta < today),
         days: null,
+        ezLinked: linked.has(code),
       });
     }
 
     // 물류 정보를 붙인다. 정확히 맞는 이름부터 쓰고, 옵션만 다른 이름은 한 줄에 한 번만 쓴다.
+    // 「물류 정보」 보기에 서는 줄 — 쿠팡 줄과 쿠팡에 없는 본사 줄 — 이 한 묶음이다.
+    // 쿠팡에 이어진 본사 줄은 그 보기에 안 서므로, 같은 물류 줄을 다시 가져다 써도 겹치지 않는다.
     const idx = invLgIndex();
     const used = new Set();
-    for (const r of rows) {
+    for (const r of rows.concat(ezRows.filter((r) => !r.ezLinked))) {
       r.lg = invFindLg(idx, used, r.name, r.codes);
       if (r.lg) used.add(r.lg.id);
     }
+    const usedLinked = new Set();
+    for (const r of ezRows) {
+      if (!r.ezLinked) continue;
+      r.lg = invFindLg(idx, usedLinked, r.name, r.codes);
+      if (r.lg) usedLinked.add(r.lg.id);
+    }
+    rows.push(...ezRows);
+
     // 어느 재고 줄에도 안 붙은 물류 정보는 따로 올린다.
     for (const l of allLogisticsRows) {
       if (used.has(l.id)) continue;
@@ -7379,16 +7395,30 @@
     return rows;
   }
 
+  // 보기마다 다루는 재고가 다르다. 쿠팡 보기에는 쿠팡 줄만, 본사재고 보기에는 본사 줄만.
+  // 둘을 한 목록에 섞으면 정렬이 엉켜 지금 무엇을 보고 있는지 알 수 없게 된다.
+  const INV_KIND = {
+    urgent: 'coupang', selling: 'coupang', incoming: 'coupang',
+    unlinked: 'coupang', all: 'coupang',
+    ez: 'ez',
+    logistics: null,   // 물류는 재고 줄에 붙는 정보라 종류를 가리지 않는다
+  };
+
   function invMatchesFilter(r) {
     if (lgCenterFilterValue && !(r.lg && r.lg.logistics_center === lgCenterFilterValue)) return false;
-    if (invFilter === 'all') return true;
-    if (invFilter === 'logistics') return !!r.lg;
-    if (invFilter === 'ez') return r.kind === 'ez';
-    if (invFilter === 'incoming') return !!r.po;
+    const kind = INV_KIND[invFilter];
+    if (kind && r.kind !== kind) return false;
+    if (invFilter === 'all' || invFilter === 'ez') return true;
+    if (invFilter === 'logistics') {
+      // 쿠팡에 이어진 본사 줄은 쿠팡 줄과 같은 상품이라 한 번만 보여준다.
+      if (r.kind === 'ez' && r.ezLinked) return false;
+      return !!r.lg;
+    }
     // 아래 보기들은 "지금 파는 쿠팡 상품"만 다룬다.
     // 판매중지된 리스팅(같은 상품을 여러 번 올렸다가 내린 것)은 재고가 몇 개 남아 있어도
-    // 맨 위로 떠올라 진짜 재고를 가리므로 「전체」에서만 보여준다.
-    if (r.kind !== 'coupang' || r.suspended) return false;
+    // 맨 위로 떠올라 진짜 재고를 가리므로 「쿠팡 전체」에서만 보여준다.
+    if (r.suspended) return false;
+    if (invFilter === 'incoming') return !!r.po;
     if (invFilter === 'unlinked') return !r.codes.length;
     // 지난 30일 판매가 있는 것만 "살아있는 상품"으로 본다.
     const alive = Number(r.c.sold_30d) > 0;
@@ -7431,9 +7461,12 @@
 
     body.innerHTML = rows.length ? rows.map((r) => {
       const c = r.c;
-      const label = r.kind === 'ez' ? '본사만' : r.kind === 'lg' ? '물류만' : (r.suspended ? '판매중지' : (c.status || ''));
+      // 본사재고 줄은 쿠팡에 이어졌는지로 나눈다. 「본사만」은 쿠팡에서 안 파는 상품이다.
+      const label = r.kind === 'ez' ? (r.ezLinked ? '쿠팡 연결' : '본사만')
+        : r.kind === 'lg' ? '물류만' : (r.suspended ? '판매중지' : (c.status || ''));
       const noCou = r.kind !== 'coupang';
       const statusCls = r.suspended ? 'qt-badge-void'
+        : r.kind === 'ez' && r.ezLinked ? 'qt-badge-tier'
         : noCou ? 'qt-badge-draft'
         : c.status === '품절' ? 'qt-badge-void'
         : c.status === '품절임박' ? 'qt-badge-auto'
@@ -7474,16 +7507,20 @@
     const susp = cou.filter((r) => r.suspended).length;
     const note = document.getElementById('invNote');
     if (note) {
-      const synced = invCoupang.map((r) => r.synced_at).filter(Boolean).sort().pop();
+      // 쿠팡과 이지어드민은 따로 수집된다. 한쪽만 실패하는 일이 잦으므로 시각도 따로 적는다.
+      const when = (v) => (v ? new Date(v).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '없음');
+      const couSync = invCoupang.map((r) => r.synced_at).filter(Boolean).sort().pop();
+      const ezSync = [...invEz.values()].map((r) => r.synced_at).filter(Boolean).sort().pop();
       const forDate = invCoupang[0] ? invCoupang[0].collected_for : null;
       note.textContent =
-        rows.length + '건 보임 · 쿠팡 판매중 ' + (cou.length - susp) + '건'
-        + (susp ? ' (판매중지 ' + susp + '건은 「전체」에서만)' : '')
-        + ' · 본사재고 ' + invEz.size + '건'
-        + (allLogisticsRows.length ? ' · 물류 정보 ' + allLogisticsRows.length + '건 (재고와 안 이어진 ' + all.filter((r) => r.kind === 'lg').length + '건은 「물류만」)' : '')
-        + ' · 연결 안 된 쿠팡 상품 ' + cou.filter((r) => !r.suspended && !r.codes.length).length + '건'
-        + (forDate ? ' · 판매량 ' + forDate + ' 기준' : '')
-        + (synced ? ' · 마지막 수집 ' + new Date(synced).toLocaleString('ko-KR') : '');
+        rows.length + '건 보임'
+        + ' · 쿠팡 판매중 ' + (cou.length - susp) + '건'
+        + (susp ? '(판매중지 ' + susp + '건은 「쿠팡 전체」에서만)' : '')
+        + ', 연결 안 됨 ' + cou.filter((r) => !r.suspended && !r.codes.length).length + '건'
+        + (forDate ? ', 판매량 ' + forDate + ' 기준' : '')
+        + ', 수집 ' + when(couSync)
+        + ' · 본사재고 ' + invEz.size + '건, 수집 ' + when(ezSync)
+        + (allLogisticsRows.length ? ' · 물류 정보 ' + allLogisticsRows.length + '건(재고와 안 이어진 ' + all.filter((r) => r.kind === 'lg').length + '건은 「물류만」)' : '');
     }
   }
   window.renderInventoryTable = renderInventoryTable;
