@@ -7564,8 +7564,16 @@
       if (a.kind === 'lg') return String(a.lg.brand || '').localeCompare(String(b.lg.brand || '')) || a.name.localeCompare(b.name);
       if (a.kind === 'ez') return (b.ezStock == null ? -1 : b.ezStock) - (a.ezStock == null ? -1 : a.ezStock);
       if (a.suspended !== b.suspended) return a.suspended ? 1 : -1;
+      // 재고가 있는 상품을 먼저 보여준다.
+      // 소진일수만으로 세우면 품절(소진 0일)이 300건 넘게 맨 위를 덮어, 지금 팔 수 있는
+      // 상품을 보려면 한참 내려가야 했다. 품절은 이미 벌어진 일이고, 위에서 봐야 할 건
+      // "지금 뭐가 비어가나"다.
+      const av = Number(a.c.available) || 0, bv = Number(b.c.available) || 0;
+      if ((av > 0) !== (bv > 0)) return av > 0 ? -1 : 1;
+      // 품절끼리는 잘 팔리던 순으로. 많이 팔리던 게 비면 그만큼 손해가 크다.
+      if (av === 0 && bv === 0) return (Number(b.c.sold_30d) || 0) - (Number(a.c.sold_30d) || 0);
       const ad = a.days, bd = b.days;
-      if (ad == null && bd == null) return (Number(b.c.available) || 0) - (Number(a.c.available) || 0);
+      if (ad == null && bd == null) return bv - av;
       if (ad == null) return 1;
       if (bd == null) return -1;
       return ad - bd;
