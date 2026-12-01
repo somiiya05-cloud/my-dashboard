@@ -7444,6 +7444,23 @@
           + (r.lg ? ' ' + [r.lg.brand, r.lg.product_name, r.lg.logistics_center, r.lg.courier, r.lg.pack_unit].join(' ') : '')
         ).toLowerCase().includes(q));
     }
+    // 「입고 대기」만은 소진일수가 아니라 입고일 순으로 세운다.
+    // 이 보기에서 궁금한 건 "뭐가 먼저 비나"가 아니라 "뭐가 언제 들어오나"다.
+    // 게다가 여기 서는 줄은 대부분 이미 품절이라 소진일수가 전부 0일이 돼
+    // 정렬 구실을 못 하고, 결국 수집된 순서대로 깔려 뒤죽박죽으로 보였다.
+    // 앞으로 들어올 것이 먼저(날짜 빠른 순), 예정일이 지난 것은 그 뒤에 최근 밀린 순으로.
+    // 지난 건 중엔 실제로는 들어왔는데 발주시트에 입고 완료 체크가 안 된 줄이 섞여 있다
+    // (반년 넘은 건이 수두룩하다). 그걸 맨 위에 두면 정작 이번 주 입고가 가린다.
+    if (invFilter === 'incoming') {
+      const eta = (r) => (r.po && r.po.eta) || '9999-12-31';   // 날짜 모르는 건 맨 뒤
+      const days = (r) => (r.days == null ? 9999 : r.days);
+      rows.sort((a, b) =>
+        (Number(a.late) - Number(b.late))
+        || (a.late ? eta(b).localeCompare(eta(a)) : eta(a).localeCompare(eta(b)))
+        || (days(a) - days(b))
+        || a.name.localeCompare(b.name));
+    } else {
+
     const kindOrder = { coupang: 0, ez: 1, lg: 2 };
     // 쿠팡 상품은 소진이 임박한 순, 본사재고만 있는 상품은 그 뒤에 재고 많은 순.
     // 소진일수를 모르는 건 재고가 많은 쪽을 위로 올린다.
@@ -7458,6 +7475,8 @@
       if (bd == null) return -1;
       return ad - bd;
     });
+
+    }
 
     body.innerHTML = rows.length ? rows.map((r) => {
       const c = r.c;
