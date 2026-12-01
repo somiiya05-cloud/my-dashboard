@@ -7493,8 +7493,10 @@
       const daysCls = r.days == null ? '' : r.days <= 7 ? ' style="color:#dc2626;font-weight:700"'
         : r.days <= 14 ? ' style="color:#d97706;font-weight:700"' : '';
       const eta = r.po ? (r.po.eta || r.po.eta_text) : null;
+      // 날짜는 줄을 바꾸면 "2026-07-" / "28" 로 쪼개져 읽기 어렵다. 한 줄로 붙여 둔다.
       const lateAttr = r.late
-        ? ' style="color:#dc2626;font-weight:700" title="예정일이 지났는데 아직 입고되지 않았습니다"' : '';
+        ? ' style="white-space:nowrap;color:#dc2626;font-weight:700" title="예정일이 지났는데 아직 입고되지 않았습니다"'
+        : ' style="white-space:nowrap"';
       return [
         '<tr' + (r.suspended ? ' style="opacity:.55"' : '') + '>',
         '<td>' + escapeAttr(r.name) + '</td>',
@@ -7507,7 +7509,7 @@
         '<td class="num"' + daysCls + '>' + (r.days == null ? '-' : r.days + '일') + '</td>',
         '<td>' + (escapeAttr(r.codes.join(', ')) || '<span class="qt-items-line">연결 안 됨</span>') + '</td>',
         '<td class="num">' + (r.codes.length ? invNum(r.ezStock) : '-') + '</td>',
-        '<td>' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
+        '<td style="white-space:nowrap">' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
         '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
         '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-') + '</td>',
         invLgCells(r.lg),
