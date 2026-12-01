@@ -2543,29 +2543,9 @@
         <!-- 세로로는 자르지 않는다. 표가 길어도 페이지째 내려 보는 쪽이 읽기 편하다.
            (가로는 칸이 많아 좁은 화면에서 밀어 봐야 하므로 auto 로 둔다) -->
         <div class="scroll-box" style="max-height:none; overflow-x:auto; overflow-y:visible;">
-          <table style="min-width:1900px">
-            <thead><tr>
-              <th style="min-width:200px">상품명</th>
-              <th style="min-width:130px">옵션</th>
-              <th style="white-space:nowrap">상태</th>
-              <th class="num" style="white-space:nowrap">쿠팡 재고</th>
-              <th class="num" style="white-space:nowrap">입고중</th>
-              <th class="num" style="white-space:nowrap">어제</th>
-              <th class="num" style="white-space:nowrap">30일</th>
-              <th class="num" style="white-space:nowrap">소진일수</th>
-              <th style="white-space:nowrap">상품코드</th>
-              <th class="num" style="white-space:nowrap">본사재고</th>
-              <th style="white-space:nowrap">공장 출고</th>
-              <th style="white-space:nowrap">예상 입고</th>
-              <th class="num" style="white-space:nowrap">발주</th>
-              <th style="white-space:nowrap">물류지</th>
-              <th style="white-space:nowrap">택배사</th>
-              <th class="num" style="white-space:nowrap">택배비</th>
-              <th class="num" style="white-space:nowrap">합포</th>
-              <th style="white-space:nowrap">포장 단위</th>
-              <th class="num" style="white-space:nowrap">완박</th>
-              <th></th>
-            </tr></thead>
+          <!-- 머리글과 칸은 보기마다 달라서 renderInventoryTable() 이 그린다 -->
+          <table id="invTableEl">
+            <thead><tr id="invHead"></tr></thead>
             <tbody id="invTable"></tbody>
           </table>
         </div>
@@ -7190,11 +7170,13 @@
   }
 
   // 물류 칸 6개. 물류 정보가 붙은 줄만 고칠 수 있다.
-  function invLgCells(l) {
-    if (!l) return '<td>-</td><td>-</td><td class="num">-</td><td class="num">-</td><td>-</td><td class="num">-</td>';
-    const txt = (f, w) => `<td><input type="text" class="inline-edit" style="width:${w}px" value="${escapeAttr(l[f] || '')}" onchange="updateLogisticsField(${l.id}, '${f}', this.value)"></td>`;
-    const num = (f) => `<td class="num"><input type="number" class="inline-edit num" style="width:70px" min="0" value="${l[f] != null ? l[f] : ''}" onchange="updateLogisticsField(${l.id}, '${f}', this.value)"></td>`;
-    return txt('logistics_center', 90) + txt('courier', 100) + num('delivery_fee') + num('combo_qty') + txt('pack_unit', 60) + num('full_box_qty');
+  // 물류 칸 하나를 그린다. 그 자리에서 고칠 수 있는 입력칸이다.
+  function invLgCell(l, field, kind, w) {
+    if (!l) return kind === 'num' ? '<td class="num">-</td>' : '<td>-</td>';
+    if (kind === 'num') {
+      return `<td class="num"><input type="number" class="inline-edit num" style="width:56px" min="0" value="${l[field] != null ? l[field] : ''}" onchange="updateLogisticsField(${l.id}, '${field}', this.value)"></td>`;
+    }
+    return `<td><input type="text" class="inline-edit" style="width:${w}px" value="${escapeAttr(l[field] || '')}" onchange="updateLogisticsField(${l.id}, '${field}', this.value)"></td>`;
   }
 
   // ==================== 재고 현황 (쿠팡 + 본사재고 + 발주 일정) ====================
@@ -7460,11 +7442,83 @@
     return v == null || v === '' ? '-' : Number(v).toLocaleString('ko-KR');
   }
 
+  // 표의 칸. th 는 머리글, num 은 숫자 칸, v 는 정렬할 때 쓸 값이다.
+  //
+  // 스무 칸을 늘 다 그리면 가로로 1,900px이 되어 좁은 화면에선 밀어 봐야 한다.
+  // 보기마다 궁금한 게 다르므로(재고를 볼 때 택배비는 안 궁금하다) 쓰는 칸만 그린다.
+  const INV_COLS = [
+    { k: 'name', th: '상품명', w: 200, v: (r) => r.name },
+    { k: 'option', th: '옵션', w: 130, v: (r) => r.option },
+    { k: 'status', th: '상태', v: (r) => r.c.status || '' },
+    { k: 'available', th: '쿠팡 재고', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.available : null) },
+    { k: 'incoming', th: '입고중', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.incoming : null) },
+    { k: 'soldY', th: '어제', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_yesterday : null) },
+    { k: 'sold30', th: '30일', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_30d : null) },
+    { k: 'days', th: '소진일수', num: 1, v: (r) => r.days },
+    { k: 'code', th: '상품코드', v: (r) => r.codes.join(', ') },
+    { k: 'ezStock', th: '본사재고', num: 1, v: (r) => (r.codes.length ? r.ezStock : null) },
+    { k: 'factory', th: '공장 출고', v: (r) => r.po && r.po.factory_out },
+    { k: 'eta', th: '예상 입고', v: (r) => r.po && (r.po.eta || r.po.eta_text) },
+    { k: 'orderQty', th: '발주', num: 1, v: (r) => r.po && r.po.order_qty },
+    { k: 'lgCenter', th: '물류지', v: (r) => r.lg && r.lg.logistics_center },
+    { k: 'lgCourier', th: '택배사', v: (r) => r.lg && r.lg.courier },
+    { k: 'lgFee', th: '택배비', num: 1, v: (r) => r.lg && r.lg.delivery_fee },
+    { k: 'lgCombo', th: '합포', num: 1, v: (r) => r.lg && r.lg.combo_qty },
+    { k: 'lgPack', th: '포장 단위', v: (r) => r.lg && r.lg.pack_unit },
+    { k: 'lgBox', th: '완박', num: 1, v: (r) => r.lg && r.lg.full_box_qty },
+    { k: 'act', th: '', noSort: 1 },
+  ];
+
+  // 보기마다 쓰는 칸. 「연결 필요」는 어느 상품을 이을지만 보면 되므로 가장 짧다.
+  const INV_VIEW_COLS = {
+    urgent: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
+    selling: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
+    all: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
+    unlinked: ['name', 'option', 'status', 'available', 'soldY', 'sold30', 'days', 'act'],
+    incoming: ['name', 'option', 'status', 'available', 'days', 'code', 'ezStock', 'factory', 'eta', 'orderQty', 'act'],
+    ez: ['name', 'option', 'status', 'code', 'ezStock', 'factory', 'eta', 'orderQty'],
+    logistics: ['name', 'option', 'status', 'code', 'ezStock', 'lgCenter', 'lgCourier', 'lgFee', 'lgCombo', 'lgPack', 'lgBox', 'act'],
+  };
+
+  // 머리글을 누르면 그 칸으로 줄을 세운다. 한 번 더 누르면 거꾸로.
+  // 숫자 칸은 큰 것부터, 글자 칸은 가나다순으로 시작한다 — 보통 그게 궁금한 순서다.
+  let invSort = null;   // { k, dir }  null 이면 보기마다 정해둔 기본 순서
+  function setInvSort(k) {
+    const col = INV_COLS.find((c) => c.k === k);
+    if (!col || col.noSort) return;
+    if (invSort && invSort.k === k) invSort.dir = -invSort.dir;
+    else invSort = { k, dir: col.num ? -1 : 1 };
+    renderInventoryTable();
+  }
+  window.setInvSort = setInvSort;
+
+  function invRenderHead(cols) {
+    const head = document.getElementById('invHead');
+    if (!head) return;
+    head.innerHTML = cols.map((col) => {
+      if (!col.th) return '<th></th>';
+      const on = invSort && invSort.k === col.k;
+      const mark = on ? (invSort.dir > 0 ? ' ▲' : ' ▼') : '';
+      const style = 'white-space:nowrap;cursor:pointer;user-select:none'
+        + (col.w ? ';min-width:' + col.w + 'px' : '')
+        + (on ? ';color:#2563eb' : '');
+      return '<th' + (col.num ? ' class="num"' : '') + ' style="' + style + '"'
+        + ' title="눌러서 이 칸으로 정렬" onclick="setInvSort(\'' + col.k + '\')">'
+        + escapeAttr(col.th) + mark + '</th>';
+    }).join('');
+  }
+
   function renderInventoryTable() {
     const body = document.getElementById('invTable');
     if (!body) return;
     const el = document.getElementById('invSearch');
     const q = ((el && el.value) || '').trim().toLowerCase();
+
+    // 이 보기에서 쓸 칸. 안 쓰는 칸으로 정렬돼 있었다면 기본 순서로 되돌린다.
+    const cols = (INV_VIEW_COLS[invFilter] || INV_VIEW_COLS.all)
+      .map((k) => INV_COLS.find((c) => c.k === k)).filter(Boolean);
+    if (invSort && !cols.some((c) => c.k === invSort.k)) invSort = null;
+    invRenderHead(cols);
 
     let rows = invRows().filter(invMatchesFilter);
     if (q) {
@@ -7480,7 +7534,19 @@
     // 앞으로 들어올 것이 먼저(날짜 빠른 순), 예정일이 지난 것은 그 뒤에 최근 밀린 순으로.
     // 지난 건 중엔 실제로는 들어왔는데 발주시트에 입고 완료 체크가 안 된 줄이 섞여 있다
     // (반년 넘은 건이 수두룩하다). 그걸 맨 위에 두면 정작 이번 주 입고가 가린다.
-    if (invFilter === 'incoming') {
+    if (invSort) {
+      // 빈 칸은 방향과 상관없이 늘 맨 뒤로 보낸다. 위에 깔리면 표가 비어 보인다.
+      const col = INV_COLS.find((c) => c.k === invSort.k);
+      const val = (r) => { const v = col.v(r); return v == null || v === '' ? null : v; };
+      rows.sort((a, b) => {
+        const av = val(a), bv = val(b);
+        if (av === null && bv === null) return a.name.localeCompare(b.name);
+        if (av === null) return 1;
+        if (bv === null) return -1;
+        const d = col.num ? Number(av) - Number(bv) : String(av).localeCompare(String(bv));
+        return d * invSort.dir || a.name.localeCompare(b.name);
+      });
+    } else if (invFilter === 'incoming') {
       const eta = (r) => (r.po && r.po.eta) || '9999-12-31';   // 날짜 모르는 건 맨 뒤
       const days = (r) => (r.days == null ? 9999 : r.days);
       rows.sort((a, b) =>
@@ -7526,31 +7592,36 @@
       const lateAttr = r.late
         ? ' style="white-space:nowrap;color:#dc2626;font-weight:700" title="예정일이 지났는데 아직 입고되지 않았습니다"'
         : ' style="white-space:nowrap"';
-      return [
-        '<tr' + (r.suspended ? ' style="opacity:.55"' : '') + '>',
-        '<td>' + escapeAttr(r.name) + '</td>',
-        '<td>' + escapeAttr(r.option) + '</td>',
-        '<td>' + (label ? '<span class="qt-badge ' + statusCls + '">' + escapeAttr(label) + '</span>' : '') + '</td>',
-        '<td class="num">' + (noCou ? '-' : invNum(c.available)) + '</td>',
-        '<td class="num">' + (noCou ? '-' : invNum(c.incoming)) + '</td>',
-        '<td class="num">' + (noCou ? '-' : invNum(c.sold_yesterday)) + '</td>',
-        '<td class="num">' + (noCou ? '-' : invNum(c.sold_30d)) + '</td>',
-        '<td class="num"' + daysCls + '>' + (r.days == null ? '-' : r.days + '일') + '</td>',
-        '<td>' + (escapeAttr(r.codes.join(', ')) || '<span class="qt-items-line">연결 안 됨</span>') + '</td>',
-        '<td class="num">' + (r.codes.length ? invNum(r.ezStock) : '-') + '</td>',
-        '<td style="white-space:nowrap">' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
-        '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
-        '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-') + '</td>',
-        invLgCells(r.lg),
-        '<td style="white-space:nowrap">' + (r.kind === 'coupang'
+      const cell = {
+        name: () => '<td>' + escapeAttr(r.name) + '</td>',
+        option: () => '<td>' + escapeAttr(r.option) + '</td>',
+        status: () => '<td>' + (label ? '<span class="qt-badge ' + statusCls + '">' + escapeAttr(label) + '</span>' : '') + '</td>',
+        available: () => '<td class="num">' + (noCou ? '-' : invNum(c.available)) + '</td>',
+        incoming: () => '<td class="num">' + (noCou ? '-' : invNum(c.incoming)) + '</td>',
+        soldY: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_yesterday)) + '</td>',
+        sold30: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_30d)) + '</td>',
+        days: () => '<td class="num"' + daysCls + '>' + (r.days == null ? '-' : r.days + '일') + '</td>',
+        code: () => '<td>' + (escapeAttr(r.codes.join(', ')) || '<span class="qt-items-line">연결 안 됨</span>') + '</td>',
+        ezStock: () => '<td class="num">' + (r.codes.length ? invNum(r.ezStock) : '-') + '</td>',
+        factory: () => '<td style="white-space:nowrap">' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
+        eta: () => '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
+        orderQty: () => '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-') + '</td>',
+        lgCenter: () => invLgCell(r.lg, 'logistics_center', 'txt', 78),
+        lgCourier: () => invLgCell(r.lg, 'courier', 'txt', 86),
+        lgFee: () => invLgCell(r.lg, 'delivery_fee', 'num'),
+        lgCombo: () => invLgCell(r.lg, 'combo_qty', 'num'),
+        lgPack: () => invLgCell(r.lg, 'pack_unit', 'txt', 52),
+        lgBox: () => invLgCell(r.lg, 'full_box_qty', 'num'),
+        act: () => '<td style="white-space:nowrap">' + (r.kind === 'coupang'
           ? '<button class="btn-mini" onclick="openInvLink(\'' + escapeAttr(c.option_id) + '\')">'
             + (r.codes.length ? '연결 변경' : '연결') + '</button>'
           : r.kind === 'lg'
           ? '<button class="btn-danger" onclick="deleteLogisticsRow(' + r.lg.id + ')">삭제</button>'
           : '') + '</td>',
-        '</tr>',
-      ].join('');
-    }).join('') : '<tr><td colspan="20" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
+      };
+      return '<tr' + (r.suspended ? ' style="opacity:.55"' : '') + '>'
+        + cols.map((col) => cell[col.k]()).join('') + '</tr>';
+    }).join('') : '<tr><td colspan="' + cols.length + '" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
 
     const all = invRows();
     const cou = all.filter((r) => r.kind === 'coupang');
