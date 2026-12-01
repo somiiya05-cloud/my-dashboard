@@ -7336,20 +7336,49 @@
     const today = new Date().toISOString().slice(0, 10);
     const rows = [];
 
+    // 같은 상품·옵션이 리스팅 여러 벌로 쪼개져 온다. 같은 상품을 다시 등록해 온 탓이다.
+    // 판매중 467줄이 실제로는 204종이고, 그중 111종이 이렇게 나뉘어 있다.
+    //
+    // 합치지 않으면 재고 1개짜리 껍데기 줄이 208개짜리 진짜 줄보다 위에 떠서
+    // (소진일수가 0일이라) 쿠팡 윙과 재고가 다른 것처럼 보인다. 실제로 그렇게 보였다 —
+    // 윙 「목 라인 방패 세탁망 1개 화이트」가 208개인데 화면엔 1개로 떴다(2026-12-01).
+    //
+    // 수량은 더하지 않고 대표 줄의 값을 그대로 쓴다. 윙 재고현황이 보여주는 게 그 값이라,
+    // 더하면 이번엔 반대로 윙보다 많아져 또 안 맞는다(목 라인 방패는 208 vs 214).
+    // 껍데기 줄에 남은 재고는 따로 적어 둔다.
+    //
+    // 판매중지 줄은 따로 묶는다. 섞으면 살아 있는 리스팅이 있는 것처럼 보인다.
+    const groups = new Map();
     for (const c of invCoupang) {
-      const codes = invMap.get(c.option_id) || [];
+      const key = (c.product_name || '') + '|' + (c.option_name || '') + '|' + (c.is_suspended ? 'S' : '');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    }
+
+    for (const list of groups.values()) {
+      // 재고가 가장 많은 줄을 대표로 삼는다. 재고가 같으면 많이 팔린 쪽.
+      const main = list.slice().sort((a, b) =>
+        (Number(b.available) || 0) - (Number(a.available) || 0)
+        || (Number(b.sold_30d) || 0) - (Number(a.sold_30d) || 0))[0];
+
+      const ids = list.map((c) => String(c.option_id));
+      const codes = [...new Set(ids.flatMap((id) => invMap.get(id) || invMap.get(Number(id)) || []))];
       const po = invNextOrder(codes);
+      const extra = list.reduce((a, c) => a + (c === main ? 0 : Number(c.available) || 0), 0);
       rows.push({
         kind: 'coupang',
-        c,
+        c: main,
+        ids,
+        merged: list.length,
+        extraStock: extra,
         codes,
-        name: c.product_name || '',
-        option: c.option_name || '',
-        suspended: c.is_suspended === true,
+        name: main.product_name || '',
+        option: main.option_name || '',
+        suspended: main.is_suspended === true,
         ezStock: invEzStock(codes),
         po,
         late: !!(po && po.eta && po.eta < today),
-        days: c.available_days == null ? null : Number(c.available_days),
+        days: main.available_days == null ? null : Number(main.available_days),
       });
     }
 
@@ -7661,7 +7690,10 @@
         name: () => '<td>' + escapeAttr(r.name) + '</td>',
         option: () => '<td>' + escapeAttr(r.option) + '</td>',
         status: () => '<td>' + (label ? '<span class="qt-badge ' + statusCls + '">' + escapeAttr(label) + '</span>' : '') + '</td>',
-        available: () => '<td class="num">' + (noCou ? '-' : invNum(c.available)) + '</td>',
+        available: () => '<td class="num">' + (noCou ? '-' : invNum(c.available))
+          + (r.extraStock > 0
+            ? '<div class="qt-items-line" title="같은 상품·옵션의 묵은 리스팅에 남아 있는 재고입니다">+' + invNum(r.extraStock) + '</div>'
+            : '') + '</td>',
         incoming: () => '<td class="num">' + (noCou ? '-' : invNum(c.incoming)) + '</td>',
         soldY: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_yesterday)) + '</td>',
         sold30: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_30d)) + '</td>',
@@ -7678,7 +7710,8 @@
         lgPack: () => invLgCell(r.lg, 'pack_unit', 'txt', 52),
         lgBox: () => invLgCell(r.lg, 'full_box_qty', 'num'),
         act: () => '<td style="white-space:nowrap">' + (r.kind === 'coupang'
-          ? '<button class="btn-mini" onclick="openInvLink(\'' + escapeAttr(c.option_id) + '\')">'
+          ? '<button class="btn-mini" onclick="openInvLink(\'' + escapeAttr(c.option_id) + '\', '
+            + JSON.stringify(r.ids).replace(/"/g, '&quot;') + ')">'
             + (r.codes.length ? '연결 변경' : '연결') + '</button>'
           : r.kind === 'lg'
           ? '<button class="btn-danger" onclick="deleteLogisticsRow(' + r.lg.id + ')">삭제</button>'
@@ -7794,13 +7827,20 @@
   }
   window.invAutoLink = invAutoLink;
   // ---- 쿠팡 상품 ↔ 이지어드민 상품코드 연결 ----
-  function openInvLink(optionId) {
+  // optionIds 는 한 상품·옵션에 묶인 리스팅 전부다. 하나만 이으면 나머지 껍데기 줄이
+  // 「연결 필요」에 남아 같은 일을 몇 번씩 하게 된다 — 명품치약은 리스팅이 일곱이었다.
+  let invLinkIds = [];
+  function openInvLink(optionId, optionIds) {
     const c = invCoupang.find((x) => String(x.option_id) === String(optionId));
     if (!c) return;
     invLinkTarget = c;
+    invLinkIds = (optionIds && optionIds.length ? optionIds : [String(optionId)]).map(String);
+    const now = [...new Set(invLinkIds.flatMap((id) => invMap.get(id) || invMap.get(Number(id)) || []))];
     document.getElementById('invLinkWhat').textContent =
-      `${c.product_name} / ${c.option_name}` + (invMap.get(c.option_id)?.length ? ` — 지금 ${invMap.get(c.option_id).join(', ')} 에 연결됨` : ' — 아직 연결 안 됨');
-    document.getElementById('invLinkUnlink').style.display = invMap.get(c.option_id)?.length ? '' : 'none';
+      `${c.product_name} / ${c.option_name}`
+      + (invLinkIds.length > 1 ? ` (리스팅 ${invLinkIds.length}개 함께)` : '')
+      + (now.length ? ` — 지금 ${now.join(', ')} 에 연결됨` : ' — 아직 연결 안 됨');
+    document.getElementById('invLinkUnlink').style.display = now.length ? '' : 'none';
     // 상품명을 미리 넣어 두면 대개 바로 후보가 뜬다. 브랜드는 떼고 넣는다
     // (쿠팡은 "그로우뮤즈 찰싹스", 이지어드민은 "[그로우뮤즈] 찰싹스" 라 그대로 넣으면 안 걸린다)
     document.getElementById('invLinkSearch').value = invStripBrand(invBaseName(c.product_name), invBrandList());
@@ -7852,9 +7892,9 @@
 
   async function linkInvProduct(code) {
     if (!invLinkTarget) return;
-    const optionId = String(invLinkTarget.option_id);
-    const { error } = await client.from('coupang_product_map')
-      .insert([{ option_id: optionId, ezadmin_code: code, memo: invLinkTarget.product_name }]);
+    const ids = invLinkIds.length ? invLinkIds : [String(invLinkTarget.option_id)];
+    const rows = ids.map((id) => ({ option_id: id, ezadmin_code: code, memo: invLinkTarget.product_name }));
+    const { error } = await client.from('coupang_product_map').insert(rows);
     if (error && !/duplicate/i.test(error.message)) { alert('연결하지 못했습니다: ' + error.message); return; }
     closeInvLink();
     await loadInventoryBoard();
