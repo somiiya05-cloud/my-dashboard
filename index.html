@@ -2524,6 +2524,8 @@
           <h2>재고 현황</h2>
           <span class="panel-note" id="invNote"></span>
         </div>
+        <!-- 돈이 새고 있는 상황만 올린다. 늘 떠 있으면 아무도 안 본다. -->
+        <div id="invAlert" style="display:none"></div>
         <div class="qt-toolbar">
           <div class="ra-filter-tabs" id="invFilterTabs">
             <!-- 앞쪽 다섯은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다. -->
@@ -7415,10 +7417,22 @@
     logistics: null,   // 물류는 재고 줄에 붙는 정보라 종류를 가리지 않는다
   };
 
+  // 더 볼 일이 없는 쿠팡 리스팅인가. 판매중지 + 재고 0 + 한 달 판매 2개 이하.
+  const invDeadListing = (r) =>
+    r.kind === 'coupang' && r.suspended
+    && !(Number(r.c.available) > 0)
+    && !(Number(r.c.sold_30d) > 2);
+
   function invMatchesFilter(r) {
     if (lgCenterFilterValue && !(r.lg && r.lg.logistics_center === lgCenterFilterValue)) return false;
     const kind = INV_KIND[invFilter];
     if (kind && r.kind !== kind) return false;
+    // 죽은 리스팅은 어느 보기에도 올리지 않는다.
+    // 판매중지에 재고도 0이고 한 달 판매가 2개 이하면 더 볼 일이 없는 줄이다 —
+    // 쿠팡에서 지워져 이름이 "X" 로만 오는 것까지 여기에 걸린다.
+    // 재고나 판매가 남은 판매중지 줄은 남겨둔다. 2026-12-01에 패딩 2중 압축 세탁망이
+    // 리스팅 열셋이 모두 중지된 채 어제 53개가 팔리고 있었는데, 싸잡아 숨겼다면 못 봤다.
+    if (invDeadListing(r)) return false;
     if (invFilter === 'all' || invFilter === 'ez') return true;
     if (invFilter === 'logistics') {
       // 쿠팡에 이어진 본사 줄은 쿠팡 줄과 같은 상품이라 한 번만 보여준다.
@@ -7458,7 +7472,7 @@
     { k: 'code', th: '상품코드', v: (r) => r.codes.join(', ') },
     { k: 'ezStock', th: '본사재고', num: 1, v: (r) => (r.codes.length ? r.ezStock : null) },
     { k: 'factory', th: '공장 출고', v: (r) => r.po && r.po.factory_out },
-    { k: 'eta', th: '예상 입고', v: (r) => r.po && (r.po.eta || r.po.eta_text) },
+    { k: 'eta', th: '본사 예상 입고', v: (r) => r.po && (r.po.eta || r.po.eta_text) },
     { k: 'orderQty', th: '발주', num: 1, v: (r) => r.po && r.po.order_qty },
     { k: 'lgCenter', th: '물류지', v: (r) => r.lg && r.lg.logistics_center },
     { k: 'lgCourier', th: '택배사', v: (r) => r.lg && r.lg.courier },
@@ -7492,6 +7506,48 @@
   }
   window.setInvSort = setInvSort;
 
+  // 긴급: 팔리고 있는데 살아 있는 리스팅이 하나도 없는 상품.
+  //
+  // 2026-12-01에 패딩 2중 압축 세탁망 V2 가 리스팅 열셋이 모두 판매중지인 채
+  // 어제 53개가 팔리고 쿠팡 창고에 3,561개가 묶여 있었다. 세탁망 성수기 한복판이었다.
+  // 표를 들여다보지 않으면 모를 일이라, 화면 맨 위에 띄운다.
+  function invDeadProductAlerts() {
+    const byName = new Map();
+    for (const c of invCoupang) {
+      const key = String(c.product_name || '').trim();
+      if (!key || key === 'X') continue;
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(c);
+    }
+    const out = [];
+    for (const [name, list] of byName) {
+      // 살아 있는 리스팅이 하나라도 있으면 괜찮다
+      if (list.some((c) => !c.is_suspended)) continue;
+      const sold30 = list.reduce((a, c) => a + (Number(c.sold_30d) || 0), 0);
+      const soldY = list.reduce((a, c) => a + (Number(c.sold_yesterday) || 0), 0);
+      const stock = list.reduce((a, c) => a + (Number(c.available) || 0), 0);
+      // 한 달에 열 개는 팔렸거나, 창고에 백 개는 남아 있어야 알릴 값어치가 있다
+      if (sold30 < 10 && stock < 100) continue;
+      out.push({ name, sold30, soldY, stock, n: list.length });
+    }
+    return out.sort((a, b) => b.sold30 - a.sold30);
+  }
+
+  function invRenderAlert() {
+    const box = document.getElementById('invAlert');
+    if (!box) return;
+    const alerts = invDeadProductAlerts();
+    if (!alerts.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = '';
+    box.style.cssText = 'margin:10px 0;padding:12px 14px;border:1px solid #fecaca;'
+      + 'border-left:4px solid #dc2626;border-radius:8px;background:#fef2f2;color:#7f1d1d;font-size:13px;line-height:1.7';
+    box.innerHTML = '<div style="font-weight:700;margin-bottom:6px">⚠ 팔리고 있는데 살아 있는 리스팅이 없습니다 — 쿠팡 윙에서 확인하세요</div>'
+      + alerts.map((a) =>
+          '<div>· <b>' + escapeAttr(a.name) + '</b> — 리스팅 ' + a.n + '개 전부 판매중지'
+          + ', 어제 ' + invNum(a.soldY) + '개 · 30일 ' + invNum(a.sold30) + '개 팔림'
+          + ', 쿠팡 창고에 ' + invNum(a.stock) + '개</div>').join('');
+  }
+
   function invRenderHead(cols) {
     const head = document.getElementById('invHead');
     if (!head) return;
@@ -7519,6 +7575,7 @@
       .map((k) => INV_COLS.find((c) => c.k === k)).filter(Boolean);
     if (invSort && !cols.some((c) => c.k === invSort.k)) invSort = null;
     invRenderHead(cols);
+    invRenderAlert();
 
     let rows = invRows().filter(invMatchesFilter);
     if (q) {
@@ -7633,7 +7690,9 @@
 
     const all = invRows();
     const cou = all.filter((r) => r.kind === 'coupang');
-    const susp = cou.filter((r) => r.suspended).length;
+    const dead = cou.filter(invDeadListing).length;
+    const suspAll = cou.filter((r) => r.suspended).length;   // 판매중을 셀 땐 죽은 것까지 뺀다
+    const susp = suspAll - dead;                             // 안내에 적는 건 아직 보이는 것만
     const note = document.getElementById('invNote');
     if (note) {
       // 쿠팡과 이지어드민은 따로 수집된다. 한쪽만 실패하는 일이 잦으므로 시각도 따로 적는다.
@@ -7643,8 +7702,9 @@
       const forDate = invCoupang[0] ? invCoupang[0].collected_for : null;
       note.textContent =
         rows.length + '건 보임'
-        + ' · 쿠팡 판매중 ' + (cou.length - susp) + '건'
-        + (susp ? '(판매중지 ' + susp + '건은 「쿠팡 전체」에서만)' : '')
+        + ' · 쿠팡 판매중 ' + (cou.length - suspAll) + '건'
+        + (susp ? '(판매중지 ' + susp + '건은 「쿠팡 전체」에서만' + (dead ? ', 죽은 리스팅 ' + dead + '건은 안 보임' : '') + ')'
+          : dead ? '(죽은 리스팅 ' + dead + '건은 안 보임)' : '')
         + ', 연결 안 됨 ' + cou.filter((r) => !r.suspended && !r.codes.length).length + '건'
         + (forDate ? ', 판매량 ' + forDate + ' 기준' : '')
         + ', 수집 ' + when(couSync)
