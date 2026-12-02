@@ -1520,6 +1520,21 @@
   .task-panel-more .task-panel-row { padding-bottom: 12px; }
   .task-panel-more .task-panel-row + .task-panel-row { margin-top: 10px; }
 
+  /* 업무 상세 이미지 첨부 (2026-12-02 요청) */
+  .tp-img { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px; background: #fbfcfe; }
+  .tp-img.over { border-color: #4d7cfe; background: #eef4ff; }
+  .tp-img-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tp-img-empty { font-size: 12px; color: #94a3b8; line-height: 1.6; }
+  .tp-img-item { position: relative; margin: 0; width: 92px; height: 92px; border-radius: 6px;
+    overflow: hidden; border: 1px solid #e2e8f0; background: #fff; }
+  .tp-img-item img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
+  .tp-img-item button { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0;
+    border: none; border-radius: 50%; background: rgba(15,23,42,.62); color: #fff;
+    font-size: 13px; line-height: 20px; cursor: pointer; }
+  .tp-img-item button:hover { background: #dc2626; }
+  .tp-img-drop { display: flex; align-items: center; gap: 8px; margin-top: 9px; font-size: 11.5px; color: #94a3b8; }
+  .tp-img-drop .btn-ghost { padding: 5px 11px; font-size: 12px; }
+
   /* ---- 할일 관리: 주차별 진행 업무 (주간보고 양식) ---- */
   .task-report-block {
     border: 1px solid #0f172a; margin-bottom: 22px; font-size: 12px; color: #0f172a;
@@ -9299,6 +9314,117 @@
     return `<div class="task-panel-status-block">${inner}</div>`;
   }
 
+  // ---- 업무 상세 이미지 첨부 (2026-12-02 요청) ----
+  // 파일은 Supabase 스토리지 'task-images' 보관함에 업무 번호 폴더로 들어갑니다.
+  // 따로 표를 두지 않고 폴더 안을 그대로 읽어 보여줍니다. (team_task_images.sql 한 번 실행 필요)
+  const TASK_IMG_BUCKET = 'task-images';
+  const TASK_IMG_MAX_PX = 1600;   // 긴 변이 이보다 크면 줄여서 올립니다
+  const TASK_IMG_MAX_MB = 10;
+
+  function taskImgUrl(path) {
+    return SUPABASE_URL + '/storage/v1/object/public/' + TASK_IMG_BUCKET + '/' + path;
+  }
+
+  function taskImgBoxHtml(id) {
+    return `
+      <div class="task-panel-field">
+        <label>이미지 첨부</label>
+        <div class="tp-img" id="tpImgBox"
+             ondragover="event.preventDefault(); this.classList.add('over');"
+             ondragleave="this.classList.remove('over');"
+             ondrop="event.preventDefault(); this.classList.remove('over'); taskImgUpload(${id}, event.dataTransfer.files);">
+          <div class="tp-img-grid" id="tpImgGrid"><span class="tp-img-empty">불러오는 중…</span></div>
+          <div class="tp-img-drop">
+            <button type="button" class="btn-ghost" onclick="document.getElementById('tpImgFile').click()">파일 고르기</button>
+            <span>끌어다 놓거나 Ctrl+V로 붙여넣어도 됩니다</span>
+          </div>
+          <input type="file" id="tpImgFile" accept="image/*" multiple hidden
+                 onchange="taskImgUpload(${id}, this.files); this.value = '';">
+        </div>
+      </div>`;
+  }
+
+  async function taskImgLoad(id) {
+    const grid = document.getElementById('tpImgGrid');
+    if (!grid) return;
+    const { data, error } = await client.storage.from(TASK_IMG_BUCKET)
+      .list(String(id), { limit: 100, sortBy: { column: 'name', order: 'asc' } });
+    if (!document.getElementById('tpImgGrid')) return;   // 그 사이 패널이 닫혔으면 그만
+    if (error) {
+      grid.innerHTML = '<span class="tp-img-empty">' + (/bucket|not found/i.test(error.message || '')
+        ? '이미지 보관함이 아직 없습니다. team_task_images.sql 을 Supabase SQL Editor 에서 한 번 실행해주세요.'
+        : '불러오지 못했습니다: ' + escapeAttr(error.message)) + '</span>';
+      return;
+    }
+    const files = (data || []).filter(f => f.id);   // 빈 폴더 표시용 항목 제외
+    if (!files.length) { grid.innerHTML = '<span class="tp-img-empty">첨부된 이미지가 없습니다.</span>'; return; }
+    grid.innerHTML = files.map(f => {
+      const url = taskImgUrl(id + '/' + f.name);
+      return `<figure class="tp-img-item">
+        <a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="첨부 이미지" loading="lazy"></a>
+        <button type="button" title="삭제" onclick="taskImgDelete(${id}, '${f.name}')">×</button>
+      </figure>`;
+    }).join('');
+  }
+
+  // 큰 사진은 올리기 전에 줄입니다 — 보관함 용량과 여는 속도 때문입니다.
+  async function taskImgShrink(file) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return file;   // gif 등은 그대로
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, TASK_IMG_MAX_PX / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size <= 1.5 * 1024 * 1024) return file;
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * scale);
+      cv.height = Math.round(bmp.height * scale);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.88));
+      return (blob && blob.size < file.size) ? new File([blob], 'shrunk.jpg', { type: 'image/jpeg' }) : file;
+    } catch (e) { return file; }
+  }
+
+  async function taskImgUpload(id, files) {
+    const list = Array.from(files || []).filter(f => /^image\//.test(f.type));
+    if (!list.length) return;
+    const grid = document.getElementById('tpImgGrid');
+    if (grid) grid.innerHTML = '<span class="tp-img-empty">올리는 중…</span>';
+    for (const raw of list) {
+      const f = await taskImgShrink(raw);
+      if (f.size > TASK_IMG_MAX_MB * 1024 * 1024) {
+        alert(TASK_IMG_MAX_MB + 'MB가 넘는 이미지는 올릴 수 없습니다.');
+        continue;
+      }
+      const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').slice(0, 4);
+      const key = id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+      const { error } = await client.storage.from(TASK_IMG_BUCKET)
+        .upload(key, f, { contentType: f.type, upsert: false });
+      if (error) {
+        alert(/bucket not found/i.test(error.message || '')
+          ? '이미지 보관함이 아직 없습니다.\n\nSupabase 프로젝트 대시보드 > SQL Editor 에서 team_task_images.sql 을 한 번 실행해주세요.'
+          : '올리지 못했습니다: ' + error.message);
+        break;
+      }
+    }
+    taskImgLoad(id);
+  }
+
+  async function taskImgDelete(id, name) {
+    if (!confirm('이 이미지를 지울까요? 되돌릴 수 없습니다.')) return;
+    const { error } = await client.storage.from(TASK_IMG_BUCKET).remove([id + '/' + name]);
+    if (error) { alert('지우지 못했습니다: ' + error.message); return; }
+    taskImgLoad(id);
+  }
+
+  // 업무 상세가 열려 있으면 Ctrl+V로 붙여넣은 그림을 바로 첨부합니다(화면 캡처용).
+  document.addEventListener('paste', (e) => {
+    if (taskPanelMode !== 'detail' || !taskPanelEditingId) return;
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || [])
+      .filter(f => /^image\//.test(f.type));
+    if (!files.length) return;
+    e.preventDefault();
+    taskImgUpload(taskPanelEditingId, files);
+  });
+
   function renderTaskPanelBody() {
     const body = document.getElementById('taskPanelBody');
     const titleEl = document.getElementById('taskPanelTitle');
@@ -9365,6 +9491,7 @@
       <div class="task-panel-field"><label>구분</label><select id="tpCategory">${taskCategoryOptionsHtml(t.category || '')}</select></div>
       <div class="task-panel-field"><label>업무 내용</label><input id="tpTitle" type="text" value="${escapeAttr(t.title || '')}"></div>
       <div class="task-panel-field"><label>세부내용 / 진행사항</label><textarea id="tpDetail" oninput="autoGrowTextarea(this)">${escapeAttr(t.detail || '')}</textarea></div>
+      ${taskImgBoxHtml(t.id)}
       <details class="task-panel-more">
         <summary>우선순위 · 담당자 · 시작일 · 마감일</summary>
         <div class="task-panel-row">
@@ -9385,6 +9512,7 @@
       </div>
     `;
     autoGrowTextarea(document.getElementById('tpDetail'));
+    taskImgLoad(t.id);
   }
 
   // 세부내용 textarea를 입력한 글자 수만큼 자동으로 늘어나게 함 (스크롤 없이 전체 내용이 보이도록)
