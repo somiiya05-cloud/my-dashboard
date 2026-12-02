@@ -990,7 +990,7 @@
   .mt-day-empty { font-size: 11.5px; color: #b6c2d2; padding: 10px 4px; }
   .mt-day-row {
     display: flex; align-items: center; gap: 9px;
-    border-bottom: 1px solid #f3f6fb; padding: 9px 4px;
+    padding: 9px 4px;
   }
   /* 자리 번호를 직접 적는 칸 */
   .mt-no {
@@ -1005,6 +1005,13 @@
   .mt-no::-webkit-outer-spin-button, .mt-no::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .mt-no { -moz-appearance: textfield; }
   .mt-day-row.done .mt-day-title { color: #94a3b8; text-decoration: line-through; }
+  /* 하루 보기 줄에 붙은 첨부 그림 (2026-12-02) */
+  .mt-day-item { border-bottom: 1px solid #f3f6fb; }
+  .mt-row-imgs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 9px 47px; }
+  .mt-row-imgs:empty { display: none; }
+  .mt-row-imgs img { width: 54px; height: 54px; display: block; object-fit: cover;
+    border: 1px solid #e2e8f0; border-radius: 5px; background: #fff; cursor: zoom-in; }
+  .mt-row-imgs img:hover { border-color: #4d7cfe; }
   .mt-check {
     flex: none; width: 19px; height: 19px; border-radius: 6px; cursor: pointer;
     border: 1.5px solid #cbd5e1; background: #fff; color: #fff;
@@ -5494,6 +5501,7 @@
     const done = t.status === '확인완료';
     const g = jwMyTaskGroupOf(t);
     return `
+      <div class="mt-day-item">
       <div class="mt-day-row${done ? ' done' : ''}" data-id="${t.id}">
         <input class="mt-no" type="number" min="1" value="${no}"
           title="자리 번호를 적고 엔터 — 3번에 1을 적으면 맨 위로 갑니다"
@@ -5517,6 +5525,8 @@
           ${MT_PARTS.map((x) => `<button type="button" class="${t.day_part === x ? 'on' : ''}"
             onclick="mtSetPart(${t.id}, '${x}')">${x}</button>`).join('')}
         </span>
+      </div>
+      <div class="mt-row-imgs" id="mtImgs${t.id}"></div>
       </div>`;
   }
 
@@ -5640,6 +5650,7 @@
         ${none.length ? block('시간 미정', none, '오른쪽에서 오전·오후를 골라주세요') : ''}
       </section>`;
     mtFillGoal(day);
+    taskImgFillRows(rows.map((t) => t.id));
   }
 
   function renderMyTracker() {
@@ -9321,6 +9332,9 @@
   const TASK_IMG_MAX_PX = 1600;   // 긴 변이 이보다 크면 줄여서 올립니다
   const TASK_IMG_MAX_MB = 10;
 
+  let taskImgDirs = null;               // 첨부가 들어 있는 업무 번호 (보관함 맨 위 폴더 목록)
+  const taskImgCache = new Map();       // 업무 번호 → 파일 이름 배열
+
   function taskImgUrl(path) {
     return SUPABASE_URL + '/storage/v1/object/public/' + TASK_IMG_BUCKET + '/' + path;
   }
@@ -9349,20 +9363,28 @@
     if (!grid) return;
     const { data, error } = await client.storage.from(TASK_IMG_BUCKET)
       .list(String(id), { limit: 100, sortBy: { column: 'name', order: 'asc' } });
-    if (!document.getElementById('tpImgGrid')) return;   // 그 사이 패널이 닫혔으면 그만
     if (error) {
-      grid.innerHTML = '<span class="tp-img-empty">' + (/bucket|not found/i.test(error.message || '')
-        ? '이미지 보관함이 아직 없습니다. team_task_images.sql 을 Supabase SQL Editor 에서 한 번 실행해주세요.'
-        : '불러오지 못했습니다: ' + escapeAttr(error.message)) + '</span>';
+      if (document.getElementById('tpImgGrid')) {
+        grid.innerHTML = '<span class="tp-img-empty">' + (/bucket|not found/i.test(error.message || '')
+          ? '이미지 보관함이 아직 없습니다. team_task_images.sql 을 Supabase SQL Editor 에서 한 번 실행해주세요.'
+          : '불러오지 못했습니다: ' + escapeAttr(error.message)) + '</span>';
+      }
       return;
     }
-    const files = (data || []).filter(f => f.id);   // 빈 폴더 표시용 항목 제외
-    if (!files.length) { grid.innerHTML = '<span class="tp-img-empty">첨부된 이미지가 없습니다.</span>'; return; }
-    grid.innerHTML = files.map(f => {
-      const url = taskImgUrl(id + '/' + f.name);
+    const names = (data || []).filter(f => f.id).map(f => f.name);   // 빈 폴더 표시용 항목 제외
+
+    // 하루 보기 줄에도 같은 그림을 보여주므로 여기서 받은 목록을 그대로 넘겨 씁니다.
+    taskImgCache.set(id, names);
+    if (taskImgDirs) { names.length ? taskImgDirs.add(String(id)) : taskImgDirs.delete(String(id)); }
+    taskImgPaintRow(id);
+
+    if (!document.getElementById('tpImgGrid')) return;   // 그 사이 패널이 닫혔으면 그만
+    if (!names.length) { grid.innerHTML = '<span class="tp-img-empty">첨부된 이미지가 없습니다.</span>'; return; }
+    grid.innerHTML = names.map(n => {
+      const url = taskImgUrl(id + '/' + n);
       return `<figure class="tp-img-item">
         <a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="첨부 이미지" loading="lazy"></a>
-        <button type="button" title="삭제" onclick="taskImgDelete(${id}, '${f.name}')">×</button>
+        <button type="button" title="삭제" onclick="taskImgDelete(${id}, '${n}')">×</button>
       </figure>`;
     }).join('');
   }
@@ -9424,6 +9446,43 @@
     e.preventDefault();
     taskImgUpload(taskPanelEditingId, files);
   });
+
+  // ---- 하루 보기 줄에 첨부 그림 보여주기 (2026-12-02 요청) ----
+  // 줄마다 보관함에 물어보면 느려서, 보관함 맨 위 폴더 목록을 한 번만 받아
+  // 첨부가 있는 업무만 골라 파일 목록을 가져옵니다.
+  async function taskImgDirSet() {
+    if (taskImgDirs) return taskImgDirs;
+    const { data, error } = await client.storage.from(TASK_IMG_BUCKET).list('', { limit: 1000 });
+    taskImgDirs = new Set(error ? [] : (data || []).filter(f => !f.id).map(f => f.name));
+    return taskImgDirs;
+  }
+
+  function taskImgPaintRow(id) {
+    const box = document.getElementById('mtImgs' + id);
+    if (!box) return;
+    box.dataset.done = '1';
+    box.innerHTML = (taskImgCache.get(id) || []).map(n => {
+      const url = taskImgUrl(id + '/' + n);
+      return `<a href="${url}" target="_blank" rel="noopener" title="누르면 원본이 열립니다"><img src="${url}" alt="첨부 이미지" loading="lazy"></a>`;
+    }).join('');
+  }
+
+  async function taskImgFillRows(ids) {
+    const dirs = await taskImgDirSet();
+    if (!dirs.size) return;
+    for (const id of ids) {
+      if (!dirs.has(String(id))) continue;
+      const box = document.getElementById('mtImgs' + id);
+      if (!box || box.dataset.done === '1') continue;
+      if (!taskImgCache.has(id)) {
+        const { data, error } = await client.storage.from(TASK_IMG_BUCKET)
+          .list(String(id), { limit: 20, sortBy: { column: 'name', order: 'asc' } });
+        if (error) continue;
+        taskImgCache.set(id, (data || []).filter(f => f.id).map(f => f.name));
+      }
+      taskImgPaintRow(id);
+    }
+  }
 
   function renderTaskPanelBody() {
     const body = document.getElementById('taskPanelBody');
