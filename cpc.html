@@ -1013,7 +1013,8 @@
       for (const r of ad) {
         if (!r.cost) continue;
         const src = SRC[r.mall], name = src === 'sa' && /^\(/.test(r.product || '') ? '검색광고 상품 미지정' : itemOf(r.product);
-        addCost(src + '|' + name, r, src === 'sa' ? '검색광고' : r.campaign, src === 'sa' ? r.campaign.replace(/^코드니처_/, '') : r.campaign.replace('애드부스트 ', ''));
+        // 12/2 사용자 요청: 같은 상품을 여러 캠페인이 돌리면(패딩티슈 10세트=C, 20·30세트=패딩티슈 캠페인) 캠페인마다 따로 보이게 — 애드부스트 열쇠에 캠페인을 붙인다(매출은 캠페인별 구매완료라 겹치지 않음)
+        addCost((src === 'adv' ? 'adv:' + r.campaign : src) + '|' + name, r,src === 'sa' ? '검색광고' : r.campaign, src === 'sa' ? r.campaign.replace(/^코드니처_/, '') : r.campaign.replace('애드부스트 ', ''));
       }
       const names = new Set([...camps.keys()].map(itemName));
       const noToItem = new Map(); ITEMS.forEach((it) => it.nos.forEach((no) => noToItem.set(no, it.name)));
