@@ -2528,16 +2528,26 @@
         <div id="invAlert" style="display:none"></div>
         <div class="qt-toolbar">
           <div class="ra-filter-tabs" id="invFilterTabs">
-            <!-- 앞쪽 다섯은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다. -->
-            <button type="button" class="ra-filter-btn active" data-invfilter="supply">재고 흐름</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="urgent">급한 것</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="selling">판매중</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="incoming">입고 대기</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="unlinked">연결 필요</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="all">쿠팡 전체</button>
+            <!-- 앞쪽 여섯은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다.
+               버튼마다 무엇을 거르는지 title 로 적어 둔다. 이름만으로는
+               「급한 것」과 「재고 흐름」이 어떻게 다른지 알 수가 없다. -->
+            <button type="button" class="ra-filter-btn active" data-invfilter="supply"
+              title="한 달에 3개 이상 팔리는 쿠팡 상품. 쿠팡 재고·본사재고·발주를 이어 언제 끊기는지 보고, 돈이 큰 순으로 세웁니다. 판매중지된 채 팔리는 상품도 올립니다.">재고 흐름</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="urgent"
+              title="팔리고 있는데 쿠팡 재고가 0이거나 2주 안에 바닥나는 상품. 쿠팡 재고만 봅니다 — 본사에 받칠 재고가 있는지는 「재고 흐름」에서 봅니다.">급한 것</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="selling"
+              title="최근 30일에 한 개라도 팔린 쿠팡 상품 전부. 급하든 아니든 지금 돌아가는 것들입니다.">판매중</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="incoming"
+              title="아직 다 안 들어온 발주가 걸려 있는 상품. 입고 예정일이 빠른 순으로, 예정일이 지난 건은 그 뒤에 둡니다.">입고 대기</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="unlinked"
+              title="이지어드민 상품코드와 아직 안 이어진 쿠팡 상품. 이어야 본사재고와 발주가 같이 보입니다.">연결 필요</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="all"
+              title="쿠팡 리스팅 전부. 판매중지된 것도 보입니다. 재고도 판매도 없는 죽은 리스팅만 빠집니다.">쿠팡 전체</button>
             <span aria-hidden="true" style="width:1px;align-self:stretch;margin:4px 6px;background:#e5e7eb"></span>
-            <button type="button" class="ra-filter-btn" data-invfilter="ez">본사재고</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="logistics">물류 정보</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="ez"
+              title="이지어드민 본사재고 전부. 쿠팡에서 안 파는 상품까지 나옵니다.">본사재고</button>
+            <button type="button" class="ra-filter-btn" data-invfilter="logistics"
+              title="물류지·택배사·택배비·합포·포장단위를 적어두는 표입니다.">물류 정보</button>
           </div>
           <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
           <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
