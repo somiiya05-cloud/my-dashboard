@@ -6291,6 +6291,7 @@
     if (view === 'mall-prices') loadMallRegistrations();
     if (view === 'mall-sale-prices') loadMallSalePrices();
     if (view === 'mall-profit') loadMallProfit();
+    rememberView(view, brandChannel);
   }
 
   // ==================== 품별 (월별 / 일자별 제품 판매 순위) ====================
@@ -9770,6 +9771,43 @@
   let currentWorkspace = 'sales';
 
   // 사이드바 워크스페이스 버튼은 항상 노출된 상태라 별도 열고 닫는 로직이 없습니다.
+  // ---- F5 를 눌러도 보던 화면에 머무르기 (2026-12-02 요청) ----
+  // 어느 화면을 보고 있었는지 브라우저에 적어 두고, 다음에 열 때 그 화면으로 돌아갑니다.
+  // 잠긴 화면(재무·영업팀)은 잠금이 아직 풀려 있을 때만 돌아갑니다 — 열자마자 비밀번호를
+  // 묻지 않도록, 풀려 있지 않으면 그냥 기본 화면으로 엽니다.
+  const LAST_VIEW_KEY = 'dashLastView';
+  const FINANCE_VIEWS = ['pl', 'product-cost', 'mall-profit'];
+  const TEAM_LOCKED = { 'team-schedule': ['sales', 'settlement', 'feecalc'], 'team-process': ['overview'] };
+  let viewRestoreDone = false;   // 처음 그릴 때의 화면 전환은 적지 않습니다
+
+  function rememberView(view, sub) {
+    if (!viewRestoreDone) return;
+    try {
+      localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ ws: currentWorkspace, view, sub: sub || null }));
+    } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
+  }
+
+  function restoreLastView() {
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(LAST_VIEW_KEY) || 'null'); } catch (e) {}
+    if (!s || !s.view || (s.ws === 'sales' && s.view === 'dashboard')) return;
+
+    // 잠긴 화면은 잠금이 풀려 있을 때만 — 아니면 기본 화면 그대로 둡니다.
+    if (FINANCE_VIEWS.includes(s.view) && !isUnlocked('financeUnlockedUntil')) return;
+    if ((TEAM_LOCKED[s.view] || []).includes(s.sub) && !isUnlocked('teamUnlockedUntil')) return;
+
+    if (s.view === 'logistics') { goLogistics(); return; }
+    if (s.ws === 'team') {
+      currentWorkspace = 'team';
+      document.querySelectorAll('.workspace-menu-item').forEach((el) => {
+        el.classList.toggle('active', el.dataset.ws === 'team');
+      });
+      document.getElementById('salesNavGroups').style.display = 'none';
+      document.getElementById('teamNavGroups').style.display = '';
+    }
+    switchView(s.view, s.sub);
+  }
+
   // 물류 대시보드 — 맨 위 메뉴에 있지만 매출관리 안의 화면입니다.
   // 영업 운영관리를 보던 중에 눌러도 매출관리로 돌려놓고 열어줍니다.
   function goLogistics() {
@@ -13592,6 +13630,10 @@
     openTeamView('team-schedule', 'settlement');
     scrollToDueSettlement();
   }
+
+  // F5 를 눌러도 보던 화면에 그대로 머무르게 합니다(2026-12-02 요청).
+  if (!location.hash) restoreLastView();
+  viewRestoreDone = true;
 
   // 정산 목록은 불러온 뒤에 그려지므로, 줄이 생길 때까지 잠깐 기다렸다 스크롤합니다.
   function scrollToDueSettlement(tries) {
