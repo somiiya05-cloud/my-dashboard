@@ -2528,17 +2528,11 @@
         <div id="invAlert" style="display:none"></div>
         <div class="qt-toolbar">
           <div class="ra-filter-tabs" id="invFilterTabs">
-            <!-- 앞쪽 여섯은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다.
-               버튼마다 무엇을 거르는지 title 로 적어 둔다. 이름만으로는
-               「급한 것」과 「재고 흐름」이 어떻게 다른지 알 수가 없다. -->
+            <!-- 앞쪽 둘은 쿠팡 재고, 뒤쪽은 본사재고와 물류. 세로줄로 갈라 둔다.
+               「급한 것」·「판매중」·「입고 대기」는 뺐다. 셋 다 「재고 흐름」이
+               더 넓게 품는다 — 재고가 비는 것도, 발주가 걸린 것도 거기 다 나온다. -->
             <button type="button" class="ra-filter-btn active" data-invfilter="supply"
               title="한 달에 3개 이상 팔리는 쿠팡 상품. 쿠팡 재고·본사재고·발주를 이어 언제 끊기는지 보고, 돈이 큰 순으로 세웁니다. 판매중지된 채 팔리는 상품도 올립니다.">재고 흐름</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="urgent"
-              title="팔리고 있는데 쿠팡 재고가 0이거나 2주 안에 바닥나는 상품. 쿠팡 재고만 봅니다 — 본사에 받칠 재고가 있는지는 「재고 흐름」에서 봅니다.">급한 것</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="selling"
-              title="최근 30일에 한 개라도 팔린 쿠팡 상품 전부. 급하든 아니든 지금 돌아가는 것들입니다.">판매중</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="incoming"
-              title="아직 다 안 들어온 발주가 걸려 있는 상품. 입고 예정일이 빠른 순으로, 예정일이 지난 건은 그 뒤에 둡니다.">입고 대기</button>
             <button type="button" class="ra-filter-btn" data-invfilter="all"
               title="쿠팡 리스팅 전부. 판매중지된 것도 보입니다. 재고도 판매도 없는 죽은 리스팅만 빠집니다.">쿠팡 전체</button>
             <span aria-hidden="true" style="width:1px;align-self:stretch;margin:4px 6px;background:#e5e7eb"></span>
@@ -7724,7 +7718,6 @@
   // 둘을 한 목록에 섞으면 정렬이 엉켜 지금 무엇을 보고 있는지 알 수 없게 된다.
   const INV_KIND = {
     supply: 'coupang',
-    urgent: 'coupang', selling: 'coupang', incoming: 'coupang',
     all: 'coupang',
     ez: 'ez',
     logistics: null,   // 물류는 재고 줄에 붙는 정보라 종류를 가리지 않는다
@@ -7758,18 +7751,7 @@
     // 판매중지 줄도 팔리고 있으면 올린다. 중지인데 계속 팔리는 상품이 있어서다 —
     // 패딩 2중 압축 세탁망 V2 는 리스팅 열셋이 모두 중지인데 30일 1,192개가 팔렸고
     // 쿠팡이 786만원을 놓쳤다고 적어 두었다(2026-12-02). 빼면 그게 안 보인다.
-    if (invFilter === 'supply') return Number(r.c.sold_30d) >= 3;
-
-    // 아래 보기들은 "지금 파는 쿠팡 상품"만 다룬다.
-    // 판매중지된 리스팅(같은 상품을 여러 번 올렸다가 내린 것)은 재고가 몇 개 남아 있어도
-    // 맨 위로 떠올라 진짜 재고를 가리므로 「쿠팡 전체」에서만 보여준다.
-    if (r.suspended) return false;
-    if (invFilter === 'incoming') return !!r.po;
-    // 지난 30일 판매가 있는 것만 "살아있는 상품"으로 본다.
-    const alive = Number(r.c.sold_30d) > 0;
-    if (invFilter === 'selling') return alive;
-    // 급한 것: 팔리고 있는데 재고가 바닥났거나 소진이 2주 안인 것
-    return alive && (Number(r.c.available) === 0 || (r.days != null && r.days <= 14));
+    return Number(r.c.sold_30d) >= 3;
   }
 
   function invNum(v) {
@@ -7811,10 +7793,7 @@
   const INV_VIEW_COLS = {
     // 왼쪽부터 쿠팡 → 본사 → 발주 순으로 읽힌다. 물건이 흘러오는 순서 그대로다.
     supply: ['name', 'option', 'verdict', 'available', 'daily', 'days', 'ezStock', 'runout', 'eta', 'orderQty', 'lost', 'act'],
-    urgent: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
-    selling: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     all: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
-    incoming: ['name', 'option', 'status', 'available', 'days', 'code', 'ezStock', 'factory', 'eta', 'orderQty', 'act'],
     ez: ['name', 'option', 'status', 'code', 'ezStock', 'factory', 'eta', 'orderQty'],
     logistics: ['name', 'option', 'status', 'code', 'ezStock', 'lgCenter', 'lgCourier', 'lgFee', 'lgCombo', 'lgPack', 'lgBox', 'act'],
   };
@@ -7909,13 +7888,6 @@
           + (r.lg ? ' ' + [r.lg.brand, r.lg.product_name, r.lg.logistics_center, r.lg.courier, r.lg.pack_unit].join(' ') : '')
         ).toLowerCase().includes(q));
     }
-    // 「입고 대기」만은 소진일수가 아니라 입고일 순으로 세운다.
-    // 이 보기에서 궁금한 건 "뭐가 먼저 비나"가 아니라 "뭐가 언제 들어오나"다.
-    // 게다가 여기 서는 줄은 대부분 이미 품절이라 소진일수가 전부 0일이 돼
-    // 정렬 구실을 못 하고, 결국 수집된 순서대로 깔려 뒤죽박죽으로 보였다.
-    // 앞으로 들어올 것이 먼저(날짜 빠른 순), 예정일이 지난 것은 그 뒤에 최근 밀린 순으로.
-    // 지난 건 중엔 실제로는 들어왔는데 발주시트에 입고 완료 체크가 안 된 줄이 섞여 있다
-    // (반년 넘은 건이 수두룩하다). 그걸 맨 위에 두면 정작 이번 주 입고가 가린다.
     if (invSort) {
       // 빈 칸은 방향과 상관없이 늘 맨 뒤로 보낸다. 위에 깔리면 표가 비어 보인다.
       const col = INV_COLS.find((c) => c.k === invSort.k);
@@ -7935,14 +7907,6 @@
       rows.sort((a, b) =>
         ((b.sup ? b.sup.rank : -9999) - (a.sup ? a.sup.rank : -9999))
         || ((b.c.sold_30d || 0) - (a.c.sold_30d || 0))
-        || a.name.localeCompare(b.name));
-    } else if (invFilter === 'incoming') {
-      const eta = (r) => (r.po && r.po.eta) || '9999-12-31';   // 날짜 모르는 건 맨 뒤
-      const days = (r) => (r.days == null ? 9999 : r.days);
-      rows.sort((a, b) =>
-        (Number(a.late) - Number(b.late))
-        || (a.late ? eta(b).localeCompare(eta(a)) : eta(a).localeCompare(eta(b)))
-        || (days(a) - days(b))
         || a.name.localeCompare(b.name));
     } else {
 
