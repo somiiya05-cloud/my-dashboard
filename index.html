@@ -7857,8 +7857,9 @@
 
   // 보기마다 쓰는 칸. 「연결 필요」는 어느 상품을 이을지만 보면 되므로 가장 짧다.
   const INV_VIEW_COLS = {
-    // 왼쪽부터 쿠팡 → 본사 → 발주 순으로 읽힌다. 물건이 흘러오는 순서 그대로다.
-    supply: ['name', 'option', 'verdict', 'available', 'daily', 'days', 'ezStock', 'runout', 'eta', 'orderQty', 'lost', 'act'],
+    // 본사 → 쿠팡 → 언제 끊기나 → 언제 채워지나 순으로 읽힌다.
+    // 판정 칸은 뺐다. 셈은 그대로라 줄 세우는 잣대로 쓰이고, 상품명에 꼬리말로 붙는다.
+    supply: ['name', 'option', 'ezStock', 'available', 'daily', 'days', 'runout', 'eta', 'orderQty', 'lost', 'act'],
     all: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     ez: ['name', 'option', 'status', 'code', 'ezStock', 'factory', 'eta', 'orderQty'],
     logistics: ['name', 'option', 'status', 'code', 'ezStock', 'lgCenter', 'lgCourier', 'lgFee', 'lgCombo', 'lgPack', 'lgBox', 'act'],
@@ -8022,7 +8023,18 @@
         ? ' style="white-space:nowrap;color:#dc2626;font-weight:700" title="예정일이 지났는데 아직 입고되지 않았습니다"'
         : ' style="white-space:nowrap"';
       const cell = {
-        name: () => '<td>' + escapeAttr(r.name) + '</td>',
+        // 판정 칸은 없앴지만 그 말은 여기 남는다. 숫자만 늘어놓으면
+        // "그래서 손대야 하나"를 사장님이 매번 머릿속으로 다시 세야 한다.
+        name: () => {
+          const v = invFilter === 'supply' ? r.sup : null;
+          if (!v) return '<td>' + escapeAttr(r.name) + '</td>';
+          const color = v.kind === 'bad' ? '#dc2626' : v.kind === 'warn' ? '#d97706'
+            : v.kind === 'ok' ? '#16a34a' : '#9ca3af';
+          return '<td>' + escapeAttr(r.name)
+            + '<div class="qt-items-line" style="color:' + color
+            + (v.kind === 'bad' ? ';font-weight:700' : '') + '">'
+            + escapeAttr(v.label) + (v.sub ? ' · ' + v.sub : '') + '</div></td>';
+        },
         option: () => '<td>' + escapeAttr(r.option) + '</td>',
         status: () => '<td>' + (label ? '<span class="qt-badge ' + statusCls + '">' + escapeAttr(label) + '</span>' : '') + '</td>',
         available: () => '<td class="num">' + (noCou ? '-' : invNum(c.available))
