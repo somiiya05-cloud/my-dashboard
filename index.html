@@ -7831,20 +7831,20 @@
     { k: 'name', th: '상품명', w: 200, v: (r) => r.name },
     { k: 'option', th: '옵션', w: 130, v: (r) => r.option },
     { k: 'status', th: '상태', v: (r) => r.c.status || '' },
-    { k: 'available', th: '쿠팡 재고', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.available : null) },
-    { k: 'incoming', th: '입고중', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.incoming : null) },
-    { k: 'soldY', th: '어제', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_yesterday : null) },
-    { k: 'sold30', th: '30일', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_30d : null) },
-    { k: 'days', th: '쿠팡 소진', num: 1, v: (r) => r.days },
-    { k: 'verdict', th: '판정', w: 150, num: 1, v: (r) => (r.sup ? r.sup.rank : null) },
-    { k: 'daily', th: '하루 평균', num: 1, v: (r) => (r.sup ? r.sup.daily : null) },
-    { k: 'runout', th: '끊기는 날', w: 92, v: (r) => (r.sup ? r.sup.runout : null) },
-    { k: 'lost', th: '놓친 매출', num: 1, w: 92, v: (r) => (r.sup ? r.sup.couLost : null) },
+    { k: 'available', th: '쿠팡 재고', num: 1, tip: '쿠팡 물류센터에 있는 주문가능 수량입니다. 같은 상품·옵션의 묵은 리스팅에 남은 재고는 +N 으로 따로 적습니다.', v: (r) => (r.kind === 'coupang' ? r.c.available : null) },
+    { k: 'incoming', th: '입고중', num: 1, tip: '본사에서 쿠팡 물류센터로 가는 중인 수량입니다.', v: (r) => (r.kind === 'coupang' ? r.c.incoming : null) },
+    { k: 'soldY', th: '어제', num: 1, tip: '쿠팡 전일자 판매량입니다(취소분 제외).', v: (r) => (r.kind === 'coupang' ? r.c.sold_yesterday : null) },
+    { k: 'sold30', th: '30일', num: 1, tip: '쿠팡 최근 30일 판매량입니다(취소분 제외).', v: (r) => (r.kind === 'coupang' ? r.c.sold_30d : null) },
+    { k: 'days', th: '쿠팡 소진', num: 1, tip: '쿠팡이 내준 소진일수입니다. 쿠팡 물류센터 재고만 보며 본사재고는 안 들어갑니다.', v: (r) => r.days },
+    { k: 'verdict', th: '판정', w: 150, num: 1, tip: '쿠팡 기준입니다 — 쿠팡에서 앞으로 30일 동안 못 파는 금액이 얼마냐. 재고가 비어서든(공백·발주 없음), 노출이 막혀서든(판매중지·위너 뺏김) 모두 쿠팡에서 못 판 돈입니다. 그 금액이 큰 순으로 줄을 세웁니다.', v: (r) => (r.sup ? r.sup.rank : null) },
+    { k: 'daily', th: '하루 평균', num: 1, tip: '윗줄은 쿠팡, 아랫줄 「전체」는 자사몰·네이버·B2B 를 합친 전 채널입니다. 쿠팡 재고는 윗줄로, 본사재고는 아랫줄로 나눕니다.', v: (r) => (r.sup ? r.sup.daily : null) },
+    { k: 'runout', th: '끊기는 날', w: 92, tip: '쿠팡 재고와 본사재고를 다 쓰는 날입니다. 쿠팡 몫은 쿠팡 판매로, 본사 몫은 전 채널 판매로 나눠 더했습니다.', v: (r) => (r.sup ? r.sup.runout : null) },
+    { k: 'lost', th: '놓친 매출', num: 1, w: 92, tip: '쿠팡이 직접 계산한 최근 30일 기회손실입니다(추정 아님). 품절·판매중지·아이템위너 이탈로 못 판 금액이 다 들어갑니다.', v: (r) => (r.sup ? r.sup.couLost : null) },
     { k: 'code', th: '상품코드', v: (r) => r.codes.join(', ') },
-    { k: 'ezStock', th: '본사재고', num: 1, v: (r) => (r.codes.length ? r.ezStock : null) },
+    { k: 'ezStock', th: '본사재고', num: 1, tip: '이지어드민 가용재고입니다. 쿠팡 전용이 아니라 전 채널로 나가는 물량이라, 밑에 적힌 일수도 전 채널 판매로 나눈 값입니다.', v: (r) => (r.codes.length ? r.ezStock : null) },
     { k: 'factory', th: '공장 출고', v: (r) => r.po && r.po.factory_out },
-    { k: 'eta', th: '본사 예상 입고', v: (r) => r.po && (r.po.eta || r.po.eta_text) },
-    { k: 'orderQty', th: '들어올 양', num: 1, w: 92, v: (r) => r.po && (r.po.pendingTotal || r.po.order_qty) },
+    { k: 'eta', th: '본사 예상 입고', tip: '다음 배가 본사(이지어드민)에 닿는 날입니다. 쿠팡에서 팔리기까지는 거기서 쿠팡 물류센터로 더 보내야 합니다.', v: (r) => r.po && (r.po.eta || r.po.eta_text) },
+    { k: 'orderQty', th: '들어올 양', num: 1, w: 92, tip: '아직 안 들어온 발주 수량을 다 더한 값입니다. 숫자를 누르면 언제 얼마나 들어오는지 나옵니다.', v: (r) => r.po && (r.po.pendingTotal || r.po.order_qty) },
     { k: 'lgCenter', th: '물류지', v: (r) => r.lg && r.lg.logistics_center },
     { k: 'lgCourier', th: '택배사', v: (r) => r.lg && r.lg.courier },
     { k: 'lgFee', th: '택배비', num: 1, v: (r) => r.lg && r.lg.delivery_fee },
@@ -7928,7 +7928,8 @@
         + (col.w ? ';min-width:' + col.w + 'px' : '')
         + (on ? ';color:#2563eb' : '');
       return '<th' + (col.num ? ' class="num"' : '') + ' style="' + style + '"'
-        + ' title="눌러서 이 칸으로 정렬" onclick="setInvSort(\'' + col.k + '\')">'
+        + ' title="' + escapeAttr(col.tip ? col.tip + '\n\n(눌러서 이 칸으로 정렬)' : '눌러서 이 칸으로 정렬')
+        + '" onclick="setInvSort(\'' + col.k + '\')">'
         + escapeAttr(col.th) + mark + '</th>';
     }).join('');
   }
