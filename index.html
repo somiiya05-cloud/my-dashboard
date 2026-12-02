@@ -7492,7 +7492,7 @@
     if (daily <= 0) {
       return { rank: -1e9, kind: 'idle', label: '판매 없음', sub: '', daily: 0, allDaily: null,
                couDays: null, ezDays: null, totalDays: null, runout: null,
-               etaDays: null, lostDays: 0, lostQty: 0, lostWon: 0 };
+               etaDays: null, lostDays: 0, lostQty: 0, lostWon: 0, couLost: 0 };
     }
 
     // 쿠팡 재고가 버틸 날. 쿠팡이 내준 소진일수를 그대로 쓴다 — 최근 추세를 반영한
@@ -7537,39 +7537,64 @@
       ? Math.round(lostQty) + '개 · ' + Math.round(lostWon / 10000).toLocaleString('ko-KR') + '만원 못 팜'
       : Math.round(lostQty) + '개 못 팜';
 
+    // 쿠팡이 막아서 못 판 금액. 재고와는 다른 이유로 새는 돈이다.
+    // 재고도 있고 발주도 멀쩡한데 노출이 막힌 경우는 이 값으로만 보인다.
+    const couLost = Math.max(0, Number(r.lost) || 0);
+
     // 순위는 못 파는 금액. 판매가가 없는 상품은 수량이라도 쓴다.
-    const rank = lostWon > 0 ? lostWon : lostQty;
+    const rank = Math.max(lostWon > 0 ? lostWon : lostQty, couLost);
+
+    // 재고 쪽 판정이 붙는 줄에도 쿠팡이 놓친 금액을 덧붙인다. 순위만 올리고 까닭을
+    // 안 적으면 "왜 이게 위에 있지?" 가 된다.
+    const couNote = couLost >= 100000
+      ? ' · 쿠팡 놓침 ' + Math.round(couLost / 10000).toLocaleString('ko-KR') + '만원' : '';
+
+    // 노출이 막힌 경우에만 판정을 덮는다. 재고를 아무리 채워도 안 팔리기 때문이다.
+    //
+    // 이 금액에는 품절로 못 판 몫도 같이 들어온다 — 실제로 가장 큰 건 그쪽이다
+    // (패딩 볼륨 복원 전용세제 1,484만원, 재고 0, 아이템위너는 멀쩡한 WINNER).
+    // 그건 재고 문제라 「발주 지연」·「공백」이 맞는 판정이고, 여기선 순위만 끌어올린다.
+    if ((r.suspended || r.blocked) && couLost >= 100000) {
+      return { rank, kind: 'bad',
+               label: r.suspended ? '판매중지' : '위너 뺏김',
+               sub: Math.round(couLost / 10000).toLocaleString('ko-KR') + '만원 못 팜 · 재고 '
+                 + (onHand + Math.max(0, Number(r.extraStock) || 0) > 0
+                   ? invNum(onHand + Math.max(0, Number(r.extraStock) || 0)) + '개 있음' : '없음'),
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays,
+               lostDays, lostQty, lostWon, couLost };
+    }
 
     if (lostDays <= 0) {
       // 30일 안에 끊길 일이 없다. 발주가 밀려 있어도 재고가 받치면 급한 게 아니다 —
       // 제습서버는 발주가 121일 밀렸지만 재고가 335일치라 손댈 일이 없다.
       // 밀렸다는 사실은 꼬리말에 남겨 두고, 순서만 내린다.
-      return { rank: -1 / (totalDays + 1), kind: 'ok',
+      return { rank: couLost > 0 ? couLost : -1 / (totalDays + 1),
+               kind: couLost >= 1000000 ? 'warn' : 'ok',
                label: refill == null ? '여유' : '이어짐',
-               sub: late ? dLabel + ' 밀림'
+               sub: (late ? dLabel + ' 밀림'
                  : refill != null ? dLabel
                  : r.po ? '발주 입고일 미정 · 재고 ' + invDaysText(totalDays)
-                 : invDaysText(totalDays),
-               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays: 0, lostQty: 0, lostWon: 0 };
+                 : invDaysText(totalDays)) + couNote,
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays: 0, lostQty: 0, lostWon: 0, couLost };
     }
     if (late) {
       return { rank, kind: 'bad', label: '발주 지연',
-               sub: dLabel + ' · ' + lostText,
-               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               sub: dLabel + ' · ' + lostText + couNote,
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
     }
     if (!r.po) {
       return { rank, kind: 'bad', label: '발주 없음',
-               sub: Math.round(totalDays) + '일 뒤 끊김 · ' + lostText,
-               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               sub: Math.round(totalDays) + '일 뒤 끊김 · ' + lostText + couNote,
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
     }
     if (refill == null) {
       return { rank, kind: 'warn', label: '입고일 미정',
-               sub: (r.po.eta_text ? String(r.po.eta_text) + ' · ' : '') + lostText,
-               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               sub: (r.po.eta_text ? String(r.po.eta_text) + ' · ' : '') + lostText + couNote,
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
     }
     return { rank, kind: 'bad', label: '공백 ' + Math.round(lostDays) + '일',
-             sub: dLabel + ' · ' + lostText,
-             daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+             sub: dLabel + ' · ' + lostText + couNote,
+             daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
   }
 
   // 표에 깔 줄을 만든다. 쿠팡 옵션이 먼저, 그다음 쿠팡에 없는 본사재고 상품.
@@ -7607,12 +7632,18 @@
       const codes = [...new Set(ids.flatMap((id) => invMap.get(id) || invMap.get(Number(id)) || []))];
       const po = invNextOrder(codes);
       const extra = list.reduce((a, c) => a + (c === main ? 0 : Number(c.available) || 0), 0);
+      // 쿠팡이 내주는 「놓친 매출」은 리스팅마다 따로 찍히므로 묶음 전체를 더한다.
+      // 재고는 대표 줄 값을 쓰지만(윙과 맞추려고) 이건 손실이라 합이 맞다.
+      const lost = list.reduce((a, c) => a + (Number(c.lost_gmv_30d) || 0), 0);
+      const blocked = list.some((c) => c.buybox && c.buybox !== 'WINNER');
       rows.push({
         kind: 'coupang',
         c: main,
         ids,
         merged: list.length,
         extraStock: extra,
+        lost,
+        blocked,
         codes,
         name: main.product_name || '',
         option: main.option_name || '',
@@ -7713,6 +7744,14 @@
       if (r.kind === 'ez' && r.ezLinked) return false;
       return !!r.lg;
     }
+    // 재고 흐름: 한 달에 세 개는 팔리는 상품만.
+    // 두 개짜리까지 올리면 재고 1개가 "0일 뒤 끊김"으로 떠서 진짜 급한 줄을 가린다.
+    //
+    // 판매중지 줄도 팔리고 있으면 올린다. 중지인데 계속 팔리는 상품이 있어서다 —
+    // 패딩 2중 압축 세탁망 V2 는 리스팅 열셋이 모두 중지인데 30일 1,192개가 팔렸고
+    // 쿠팡이 786만원을 놓쳤다고 적어 두었다(2026-12-02). 빼면 그게 안 보인다.
+    if (invFilter === 'supply') return Number(r.c.sold_30d) >= 3;
+
     // 아래 보기들은 "지금 파는 쿠팡 상품"만 다룬다.
     // 판매중지된 리스팅(같은 상품을 여러 번 올렸다가 내린 것)은 재고가 몇 개 남아 있어도
     // 맨 위로 떠올라 진짜 재고를 가리므로 「쿠팡 전체」에서만 보여준다.
@@ -7721,9 +7760,6 @@
     if (invFilter === 'unlinked') return !r.codes.length;
     // 지난 30일 판매가 있는 것만 "살아있는 상품"으로 본다.
     const alive = Number(r.c.sold_30d) > 0;
-    // 재고 흐름: 한 달에 세 개는 팔리는 상품만.
-    // 두 개짜리까지 올리면 재고 1개가 "0일 뒤 끊김"으로 떠서 진짜 급한 줄을 가린다.
-    if (invFilter === 'supply') return Number(r.c.sold_30d) >= 3;
     if (invFilter === 'selling') return alive;
     // 급한 것: 팔리고 있는데 재고가 바닥났거나 소진이 2주 안인 것
     return alive && (Number(r.c.available) === 0 || (r.days != null && r.days <= 14));
@@ -7749,6 +7785,7 @@
     { k: 'verdict', th: '판정', w: 150, num: 1, v: (r) => (r.sup ? r.sup.rank : null) },
     { k: 'daily', th: '하루 평균', num: 1, v: (r) => (r.sup ? r.sup.daily : null) },
     { k: 'runout', th: '끊기는 날', w: 92, v: (r) => (r.sup ? r.sup.runout : null) },
+    { k: 'lost', th: '놓친 매출', num: 1, w: 92, v: (r) => (r.sup ? r.sup.couLost : null) },
     { k: 'code', th: '상품코드', v: (r) => r.codes.join(', ') },
     { k: 'ezStock', th: '본사재고', num: 1, v: (r) => (r.codes.length ? r.ezStock : null) },
     { k: 'factory', th: '공장 출고', v: (r) => r.po && r.po.factory_out },
@@ -7766,7 +7803,7 @@
   // 보기마다 쓰는 칸. 「연결 필요」는 어느 상품을 이을지만 보면 되므로 가장 짧다.
   const INV_VIEW_COLS = {
     // 왼쪽부터 쿠팡 → 본사 → 발주 순으로 읽힌다. 물건이 흘러오는 순서 그대로다.
-    supply: ['name', 'option', 'verdict', 'available', 'daily', 'days', 'ezStock', 'runout', 'eta', 'orderQty', 'act'],
+    supply: ['name', 'option', 'verdict', 'available', 'daily', 'days', 'ezStock', 'runout', 'eta', 'orderQty', 'lost', 'act'],
     urgent: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     selling: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     all: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
@@ -8006,6 +8043,18 @@
             ? '<div class="qt-items-line" title="발주 중 아직 안 들어온 몫입니다">남은 '
               + invNum(r.po.remain) + '</div>'
             : '') + '</td>',
+        // 쿠팡이 계산한 30일 놓친 매출. 왜 막혔는지도 같이 적는다.
+        lost: () => {
+          const v = r.sup && r.sup.couLost > 0 ? r.sup.couLost : 0;
+          if (!v) return '<td class="num">-</td>';
+          const why = r.suspended ? '판매중지'
+            : r.blocked ? '위너 뺏김'
+            : !(Number(r.c.available) > 0) ? '품절' : '';
+          return '<td class="num" style="color:#dc2626;font-weight:700"'
+            + ' title="쿠팡이 계산한 값입니다(최근 30일). 재고가 있어도 노출이 막히면 쌓입니다">'
+            + Math.round(v / 10000).toLocaleString('ko-KR') + '만'
+            + (why ? '<div class="qt-items-line">' + why + '</div>' : '') + '</td>';
+        },
         lgCenter: () => invLgCell(r.lg, 'logistics_center', 'txt', 78),
         lgCourier: () => invLgCell(r.lg, 'courier', 'txt', 86),
         lgFee: () => invLgCell(r.lg, 'delivery_fee', 'num'),
@@ -8020,7 +8069,9 @@
           ? '<button class="btn-danger" onclick="deleteLogisticsRow(' + r.lg.id + ')">삭제</button>'
           : '') + '</td>',
       };
-      return '<tr' + (r.suspended ? ' style="opacity:.55"' : '') + '>'
+      // 판매중지 줄은 보통 흐리게 깐다. 「쿠팡 전체」에서 진짜 재고를 가리지 않게 하려는 것인데,
+      // 「재고 흐름」에선 그 줄이 오히려 봐야 할 줄이다 — 중지된 채 돈이 새는 상품이라 올려둔 거다.
+      return '<tr' + (r.suspended && invFilter !== 'supply' ? ' style="opacity:.55"' : '') + '>'
         + cols.map((col) => cell[col.k]()).join('') + '</tr>';
     }).join('') : '<tr><td colspan="' + cols.length + '" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
 
