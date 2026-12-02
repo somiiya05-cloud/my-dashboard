@@ -985,6 +985,7 @@
         const ads = allDates(), q = b.dataset.pdq;
         const end = q === 'today' ? ymd(new Date()) : (ads[ads.length - 1] || ymd(new Date(Date.now() - 864e5)));
         if (q === 'today') { go(end, end); return; }
+        if (q === 'yday') { const y = ymd(new Date(Date.now() - 864e5)); go(y, y); return; }
         if (q === 'reset') { pdFrom = pdTo = null; drawProdDay(...pdArgs); return; }
         const st = new Date(end); if (q === 'month') st.setDate(1); else st.setDate(st.getDate() - (+q - 1));
         go(ymd(st), end);
@@ -1204,7 +1205,7 @@
         <input type="date" id="pdFromIn" value="${dates[0]}" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;"> ~
         <input type="date" id="pdToIn" value="${dates[dates.length - 1]}" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;">
         <button type="button" id="pdGo" style="padding:4px 12px;border-radius:6px;border:0;background:#1f2a3f;color:#fff;cursor:pointer;font-size:12px;">조회</button>
-        ${qb('today', '오늘')}${qb('month', '이번 달')}${qb('7', '최근 7일')}${qb('14', '14일')}${qb('30', '30일')}${pdFrom ? qb('reset', '위 필터 기간으로') : ''}
+        ${qb('today', '오늘')}${qb('yday', '어제')}${qb('month', '이번 달')}${qb('7', '최근 7일')}${qb('14', '14일')}${qb('30', '30일')}${pdFrom ? qb('reset', '위 필터 기간으로') : ''}
         <span style="color:#94a3b8;font-size:12px;">${pdFrom ? '이 표만 따로 고른 기간' : '위 종료일이 속한 달 1일부터'} · ${dates.includes(ymd(new Date())) ? '오늘 광고비는 마지막 업데이트 시점까지(진행 중) · 오늘 실결제는 내일 채워짐' : '광고비는 어제까지'}</span>
       </div>
       ${realHtml}
