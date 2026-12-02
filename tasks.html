@@ -9553,19 +9553,6 @@
       <div class="task-panel-field"><label>업무 내용</label><input id="tpTitle" type="text" value="${escapeAttr(t.title || '')}"></div>
       <div class="task-panel-field"><label>세부내용 / 진행사항</label><textarea id="tpDetail" oninput="autoGrowTextarea(this)">${escapeAttr(t.detail || '')}</textarea></div>
       ${taskImgBoxHtml(t.id)}
-      <details class="task-panel-more">
-        <summary>우선순위 · 담당자 · 시작일 · 마감일</summary>
-        <div class="task-panel-row">
-          <div class="task-panel-field"><label>우선순위</label><select id="tpPriority">
-            ${TASK_PRIORITIES.map(p => `<option value="${p}" ${p === (t.priority || '보통') ? 'selected' : ''}>${p}</option>`).join('')}
-          </select></div>
-          <div class="task-panel-field"><label>담당자</label><input id="tpAssignee" type="text" value="${escapeAttr(t.assignee || '')}"></div>
-        </div>
-        <div class="task-panel-row">
-          <div class="task-panel-field"><label>시작일</label><input id="tpStartDate" type="date" value="${t.start_date ? escapeAttr(String(t.start_date).slice(0, 10)) : ''}"></div>
-          <div class="task-panel-field"><label>마감일</label><input id="tpDueDate" type="date" value="${t.due_date ? escapeAttr(String(t.due_date).slice(0, 10)) : ''}"></div>
-        </div>
-      </details>
       ${taskPanelStatusBlockHtml(t)}
       <div class="task-panel-actions">
         <button type="button" class="btn-primary" onclick="saveTaskDetailFromPanel(${t.id})">저장</button>
@@ -9635,15 +9622,17 @@
   async function saveTaskDetailFromPanel(id) {
     const title = document.getElementById('tpTitle').value.trim();
     if (!title) { alert('업무 내용을 입력해주세요.'); return; }
+    // 화면에 없는 칸은 손대지 않습니다 — 우선순위·담당자·시작일·마감일은 있던 값 그대로 둡니다.
     const payload = {
       category: document.getElementById('tpCategory').value.trim() || null,
       title,
       detail: document.getElementById('tpDetail').value.trim() || null,
-      priority: document.getElementById('tpPriority').value || '보통',
-      assignee: document.getElementById('tpAssignee').value.trim() || null,
-      start_date: document.getElementById('tpStartDate').value || null,
-      due_date: document.getElementById('tpDueDate').value || null,
     };
+    for (const [key, el] of [['priority', 'tpPriority'], ['assignee', 'tpAssignee'],
+                             ['start_date', 'tpStartDate'], ['due_date', 'tpDueDate']]) {
+      const box = document.getElementById(el);
+      if (box) payload[key] = box.value.trim() || (key === 'priority' ? '보통' : null);
+    }
     const { error } = await client.from('team_tasks').update(payload).eq('id', id);
     if (error) { alert('저장하지 못했습니다: ' + error.message); return; }
     closeTaskPanel();
