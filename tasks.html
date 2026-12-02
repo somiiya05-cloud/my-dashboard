@@ -1007,11 +1007,13 @@
   .mt-day-row.done .mt-day-title { color: #94a3b8; text-decoration: line-through; }
   /* 하루 보기 줄에 붙은 첨부 그림 (2026-12-02) */
   .mt-day-item { border-bottom: 1px solid #f3f6fb; }
-  .mt-row-imgs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 9px 47px; }
+  .mt-row-imgs { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 4px 11px 47px; }
   .mt-row-imgs:empty { display: none; }
-  .mt-row-imgs img { width: 54px; height: 54px; display: block; object-fit: cover;
-    border: 1px solid #e2e8f0; border-radius: 5px; background: #fff; cursor: zoom-in; }
-  .mt-row-imgs img:hover { border-color: #4d7cfe; }
+  /* 네모로 자르지 않고 원래 비율 그대로 — 표 캡처는 모양이 보여야 뭘 붙였는지 압니다. */
+  .mt-row-imgs img { height: 190px; width: auto; max-width: 520px; display: block; object-fit: contain;
+    border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; cursor: zoom-in;
+    transition: box-shadow .12s ease, border-color .12s ease; }
+  .mt-row-imgs img:hover { border-color: #4d7cfe; box-shadow: 0 2px 10px rgba(77,124,254,.22); }
   .mt-check {
     flex: none; width: 19px; height: 19px; border-radius: 6px; cursor: pointer;
     border: 1.5px solid #cbd5e1; background: #fff; color: #fff;
