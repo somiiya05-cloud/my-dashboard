@@ -7194,6 +7194,8 @@
   let invEz = new Map();       // 상품코드 → { stock, available_stock }
   let invPo = [];              // 발주 줄
   let invSplits = new Map();   // 발주 첫 줄(sheet_row) -> 나눠 들어오는 뒷줄들
+  let invAllSales = new Map(); // 상품명(정규화) -> 최근 30일 전 채널 판매 수량
+  let invAllSalesDays = 30;    // 그 수량이 며칠치인지
   let invMap = new Map();      // 쿠팡 옵션ID → [상품코드...]
   let invCodeNames = new Map();// 상품코드 → 발주시트에 적힌 상품명 (연결 창에서 고를 때 보여줌)
   // 「재고 흐름」으로 연다. 이 대시보드를 만든 이유가 이 한 가지라서다 —
@@ -7222,12 +7224,16 @@
   }
 
   async function loadInventoryBoard() {
-    const [ciRes, piRes, poRes, mapRes, costRes] = await Promise.all([
+    const [ciRes, piRes, poRes, mapRes, costRes, allRes] = await Promise.all([
       invFetchAll('coupang_inventory', '*', 'option_id'),
       client.from('product_inventory').select('product_id,stock,available_stock,product_name,options,supply_name,synced_at'),
       invFetchAll('purchase_orders', '*'),
       client.from('coupang_product_map').select('option_id,ezadmin_code'),
       client.from('product_cost').select('product_code,brand,product_name'),
+      // 전 채널 최근 30일 판매. sales_transactions 는 11월 한 달만 80,753줄이라
+      // 통째로 못 받는다. Supabase 쪽에서 상품명으로 묶은 뷰(163줄)를 쓴다.
+      // 뷰가 아직 없으면 조용히 비우고 쿠팡 판매로 돌아간다 — 화면은 그대로 뜬다.
+      client.from('sales_30d_by_product').select('product_name,qty,from_date,to_date'),
     ]);
     // 표가 아직 없어도 화면이 죽지 않게 둔다.
     invCoupang = ciRes.error ? [] : (ciRes.data || []);
@@ -7244,6 +7250,29 @@
     for (const r of ezAll) {
       if (ezNewest && r.synced_at !== ezNewest) continue;
       invEz.set(r.product_id, r);
+    }
+
+    // 전 채널 판매를 상품명으로 묶어 둔다.
+    // 매출 표에는 상품코드도 옵션도 없어서 이름으로 잇는 수밖에 없다.
+    invAllSales = new Map();
+    invAllSalesDays = 30;
+    if (allRes.error) {
+      console.warn('전 채널 판매를 불러오지 못했습니다(뷰가 없을 수 있습니다):', allRes.error.message);
+    } else {
+      let from = null, to = null;
+      for (const r of allRes.data || []) {
+        const k = invNameKey(r.product_name);
+        if (!k) continue;
+        invAllSales.set(k, (invAllSales.get(k) || 0) + (Number(r.qty) || 0));
+        if (r.from_date && (!from || r.from_date < from)) from = r.from_date;
+        if (r.to_date && (!to || r.to_date > to)) to = r.to_date;
+      }
+      // 실제로 며칠치가 담겼는지로 나눠야 한다. 매출은 하루 늦게 들어와서
+      // 창이 늘 꽉 차 있지는 않다.
+      if (from && to) {
+        const d = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+        if (d > 0) invAllSalesDays = d;
+      }
     }
 
     invMap = new Map();
@@ -7280,6 +7309,44 @@
       if (m) return m[1].trim().toUpperCase();
     }
     return null;
+  }
+
+  // 이름을 맞추기 위해 깎아내는 꼴. 매출 표와 이지어드민이 같은 상품을 다르게 적는다.
+  //   이지어드민 "[코드니처] 패딩 볼륨보호·세정 세탁망"  매출 "패딩 볼륨보호·세정 세탁망"
+  // 앞의 대괄호 브랜드와 공백·가운뎃점 따위를 털면 붙는다.
+  function invNameKey(name) {
+    return String(name || '')
+      // 이지어드민은 창고를 머리글자로 붙인다 — "W_[라스마] 난방 수면돔", "A_부스터 발열 커버".
+      // 대괄호보다 앞에 오므로 먼저 떼야 한다. 이것만으로 안 붙던 3,373개가 붙었다.
+      .replace(/^[A-Za-z]{1,2}_/, '')
+      .replace(/^\[[^\]]*\]\s*/, '')
+      .replace(/[\s·・‧\-_/()]/g, '')
+      .toLowerCase();
+  }
+
+  // 이 코드들이 속한 상품이 전 채널에서 하루 몇 개 나가나.
+  //
+  // 본사재고는 쿠팡 전용이 아니다. 자사몰·네이버·B2B 로도 같이 나간다.
+  // 쿠팡 판매로만 나누면 실제보다 훨씬 오래 가는 것처럼 보인다 —
+  // 패딩전용 오염케어 티슈는 쿠팡 30일 197개인데 전 채널로는 11월에 138,500개였다.
+  //
+  // 코드가 여러 상품에 걸치면(세트 상품) 가장 빨리 나가는 쪽을 쓴다.
+  // 본사재고를 가장 적은 쪽으로 잡는 invEzStock 과 같은 생각이다 — 먼저 떨어지는 게 기준이다.
+  function invAllDaily(codes) {
+    if (!codes || !codes.length || !invAllSales.size) return null;
+    const seen = new Set();
+    let best = null;
+    for (const c of codes) {
+      const row = invEz.get(c);
+      const k = row ? invNameKey(row.product_name) : '';
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      const q = invAllSales.get(k);
+      if (q == null) continue;
+      const d = q / invAllSalesDays;
+      if (best == null || d > best) best = d;
+    }
+    return best;
   }
 
   // 한 쿠팡 옵션에 이어진 상품코드들의 본사재고를 낸다.
@@ -7423,7 +7490,7 @@
     const price = Math.max(0, Number(r.c.sale_price) || 0);
 
     if (daily <= 0) {
-      return { rank: -1e9, kind: 'idle', label: '판매 없음', sub: '', daily: 0,
+      return { rank: -1e9, kind: 'idle', label: '판매 없음', sub: '', daily: 0, allDaily: null,
                couDays: null, ezDays: null, totalDays: null, runout: null,
                etaDays: null, lostDays: 0, lostQty: 0, lostWon: 0 };
     }
@@ -7437,7 +7504,12 @@
 
     // 본사 몫. 가용재고가 마이너스인 상품이 있어 0 밑으로는 안 내린다.
     const ezQty = r.codes.length && r.ezStock != null ? Math.max(0, Number(r.ezStock)) : 0;
-    const ezDays = ezQty / daily;
+    // 쿠팡 물류센터 재고는 쿠팡에서만 팔리지만, 본사재고는 전 채널로 나간다.
+    // 그래서 쪽마다 다른 속도로 나눈다. 전 채널 판매를 못 찾으면 쿠팡 속도로 돌아가되
+    // 그 사실을 표에 적어 둔다 — 이 경우 일수가 실제보다 길게 나온다.
+    const allDaily = invAllDaily(r.codes);
+    const ezRate = allDaily != null && allDaily > 0 ? allDaily : daily;
+    const ezDays = ezQty / ezRate;
 
     const totalDays = couDays + ezDays;
     // 몇 년치가 나오는 상품은 날짜를 적어 봐야 의미가 없다.
@@ -7478,26 +7550,26 @@
                  : refill != null ? dLabel
                  : r.po ? '발주 입고일 미정 · 재고 ' + invDaysText(totalDays)
                  : invDaysText(totalDays),
-               daily, couDays, ezDays, totalDays, runout, etaDays, lostDays: 0, lostQty: 0, lostWon: 0 };
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays: 0, lostQty: 0, lostWon: 0 };
     }
     if (late) {
       return { rank, kind: 'bad', label: '발주 지연',
                sub: dLabel + ' · ' + lostText,
-               daily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
     }
     if (!r.po) {
       return { rank, kind: 'bad', label: '발주 없음',
                sub: Math.round(totalDays) + '일 뒤 끊김 · ' + lostText,
-               daily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
     }
     if (refill == null) {
       return { rank, kind: 'warn', label: '입고일 미정',
                sub: (r.po.eta_text ? String(r.po.eta_text) + ' · ' : '') + lostText,
-               daily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+               daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
     }
     return { rank, kind: 'bad', label: '공백 ' + Math.round(lostDays) + '일',
              sub: dLabel + ' · ' + lostText,
-             daily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
+             daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon };
   }
 
   // 표에 깔 줄을 만든다. 쿠팡 옵션이 먼저, 그다음 쿠팡에 없는 본사재고 상품.
@@ -7902,10 +7974,16 @@
             + (v.sub ? '<div class="qt-items-line">' + escapeAttr(v.sub) + '</div>' : '')
             + '</td>';
         },
-        daily: () => '<td class="num" title="최근 30일 판매를 30으로 나눈 값입니다">'
-          + (r.sup && r.sup.daily > 0
-            ? (r.sup.daily >= 10 ? Math.round(r.sup.daily) : r.sup.daily.toFixed(1)) + '개'
-            : '-') + '</td>',
+        daily: () => {
+          const v = r.sup;
+          const fmt = (n) => (n >= 10 ? Math.round(n).toLocaleString('ko-KR') : n.toFixed(1)) + '개';
+          return '<td class="num" title="윗줄은 쿠팡, 아랫줄은 전 채널(자사몰·네이버·B2B 포함) 하루 판매입니다">'
+            + (v && v.daily > 0 ? fmt(v.daily) : '-')
+            // 본사재고를 나누는 건 아랫줄이다. 쿠팡 숫자만 보면 본사 일수가 왜 짧은지 모른다.
+            + (v && v.allDaily > 0
+              ? '<div class="qt-items-line">전체 ' + fmt(v.allDaily) + '</div>' : '')
+            + '</td>';
+        },
         // 쿠팡 재고와 본사재고를 다 쓰면 언제인가. 일수보다 날짜가 눈에 박힌다.
         runout: () => '<td style="white-space:nowrap'
           + (r.sup && r.sup.totalDays != null && r.sup.totalDays <= 14
@@ -7915,8 +7993,11 @@
         code: () => '<td>' + (escapeAttr(r.codes.join(', ')) || '<span class="qt-items-line">연결 안 됨</span>') + '</td>',
         ezStock: () => '<td class="num">' + (r.codes.length ? invNum(r.ezStock) : '-')
           + (r.sup && r.sup.ezDays != null && r.sup.ezDays > 0
-            ? '<div class="qt-items-line" title="본사재고를 하루 평균으로 나눈 값입니다">'
-              + invDaysText(r.sup.ezDays) + '</div>'
+            ? '<div class="qt-items-line" title="'
+              + (r.sup.allDaily > 0
+                ? '본사재고를 전 채널 하루 판매로 나눈 값입니다'
+                : '전 채널 판매를 못 찾아 쿠팡 판매로 나눴습니다. 실제보다 길게 나옵니다')
+              + '">' + (r.sup.allDaily > 0 ? '' : '쿠팡기준 ') + invDaysText(r.sup.ezDays) + '</div>'
             : '') + '</td>',
         factory: () => '<td style="white-space:nowrap">' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
         eta: () => '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
@@ -7957,8 +8038,12 @@
       const forDate = invCoupang[0] ? invCoupang[0].collected_for : null;
       // 「재고 흐름」은 판정을 어떻게 낸 건지 한 줄로 밝혀 둔다. 안 적으면 숫자를 못 믿는다.
       const supNote = invFilter === 'supply'
-        ? '쿠팡 재고 + 본사재고를 하루 평균으로 나눠 끊기는 날을 내고, 발주 입고일에 '
-          + '본사→쿠팡 이동 ' + INV_MOVE_DAYS + '일을 더해 견줍니다 · '
+        ? '쿠팡 재고는 쿠팡 판매로, 본사재고는 전 채널 판매로 나눠 끊기는 날을 내고, '
+          + '발주 입고일에 본사→쿠팡 이동 ' + INV_MOVE_DAYS + '일을 더해 견줍니다'
+          + (invAllSales.size
+            ? ' (전 채널 ' + invAllSales.size + '종 · ' + invAllSalesDays + '일치)'
+            : ' ⚠ 전 채널 판매를 못 받아 본사재고도 쿠팡 판매로 나눴습니다 — 일수가 길게 나옵니다')
+          + ' · '
         : '';
       note.textContent = supNote
         + rows.length + '건 보임'
