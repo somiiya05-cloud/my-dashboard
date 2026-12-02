@@ -1704,6 +1704,11 @@
   .qt-badge-tier { background: rgba(168,85,247,.15); color: #9333ea; }
   .qt-badge-auto { background: rgba(250,204,21,.18); color: #a16207; margin-left: 5px; }
   .qt-items-line { font-size: 12px; color: #64748b; }
+  .btn-link-num {
+    border: 0; background: none; padding: 0; font: inherit; color: #2563eb;
+    text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+  }
+  .btn-link-num:hover { color: #1d4ed8; }
 
   /* 견적서 편집 모달 — 품목 줄이 많아 기본 모달보다 넓게 씁니다. */
   .qt-modal { max-width: 900px; max-height: 88vh; overflow-y: auto; }
@@ -2563,6 +2568,21 @@
           </table>
         </div>
       </section>
+
+      <!-- 언제 얼마나 들어오는지 보는 창 -->
+      <div class="gs-modal-overlay" id="invOrdersOverlay" style="display:none" onclick="if(event.target===this) closeInvOrders()">
+        <div class="gs-modal" style="max-width:560px;">
+          <button type="button" class="gs-modal-close" onclick="closeInvOrders()">✕</button>
+          <div class="gs-modal-title">들어올 발주</div>
+          <div class="qt-items-line" id="invOrdersWhat" style="margin-bottom:12px;"></div>
+          <div class="scroll-box" style="max-height:340px;">
+            <div id="invOrdersBody"></div>
+          </div>
+          <div class="gs-modal-actions">
+            <button type="button" class="btn-ghost" onclick="closeInvOrders()">닫기</button>
+          </div>
+        </div>
+      </div>
 
       <!-- 쿠팡 상품을 이지어드민 상품코드와 잇는 창 -->
       <div class="gs-modal-overlay" id="invLinkOverlay" style="display:none" onclick="if(event.target===this) closeInvLink()">
@@ -7453,7 +7473,11 @@
     // 슬로우케어 패딩 볼륨 복원 전용세제(S05807)는 화면에 「발주 5,000 · 남은 269」로 떴는데,
     // 실제로는 20,000 + 30,000 이 더 걸려 있어 모두 50,269개가 12/2부터 1/4까지 들어온다.
     // 그래서 첫 건의 날짜는 그대로 쓰되, 수량과 건수는 전부를 합쳐 함께 넘긴다.
-    const etas = shaped.map((r) => r.eta).filter(Boolean).sort();
+    const etas = pend
+      .flatMap((po) => [po].concat(invSplits.get(po.sheet_row) || []))
+      .filter((x) => !x.actual_in && x.eta)
+      .map((x) => x.eta)
+      .sort();
     return Object.assign({}, first, {
       pendingTotal: shaped.reduce((a, r) => a + (Number(r.remain) || 0), 0),
       pendingCount: shaped.length,
@@ -7811,7 +7835,7 @@
     { k: 'incoming', th: '입고중', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.incoming : null) },
     { k: 'soldY', th: '어제', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_yesterday : null) },
     { k: 'sold30', th: '30일', num: 1, v: (r) => (r.kind === 'coupang' ? r.c.sold_30d : null) },
-    { k: 'days', th: '소진일수', num: 1, v: (r) => r.days },
+    { k: 'days', th: '쿠팡 소진', num: 1, v: (r) => r.days },
     { k: 'verdict', th: '판정', w: 150, num: 1, v: (r) => (r.sup ? r.sup.rank : null) },
     { k: 'daily', th: '하루 평균', num: 1, v: (r) => (r.sup ? r.sup.daily : null) },
     { k: 'runout', th: '끊기는 날', w: 92, v: (r) => (r.sup ? r.sup.runout : null) },
@@ -8006,7 +8030,9 @@
         incoming: () => '<td class="num">' + (noCou ? '-' : invNum(c.incoming)) + '</td>',
         soldY: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_yesterday)) + '</td>',
         sold30: () => '<td class="num">' + (noCou ? '-' : invNum(c.sold_30d)) + '</td>',
-        days: () => '<td class="num"' + daysCls + '>' + (r.days == null ? '-' : r.days + '일') + '</td>',
+        days: () => '<td class="num"' + daysCls
+          + ' title="쿠팡이 내준 소진일수입니다. 쿠팡 물류센터 재고가 며칠 갈지로, 본사재고는 안 들어갑니다">'
+          + (r.days == null ? '-' : r.days + '일') + '</td>',
         // 판정 한 칸으로 "지금 손대야 하나"가 끝나야 한다. 나머지 칸은 근거일 뿐이다.
         verdict: () => {
           const v = r.sup;
@@ -8055,8 +8081,13 @@
           if (!po) return '<td class="num">-</td>';
           const total = Number(po.pendingTotal) || Number(po.order_qty) || 0;
           const n = Number(po.pendingCount) || 1;
-          return '<td class="num" title="아직 안 들어온 발주 수량을 다 더한 값입니다">'
-            + (total ? invNum(total) : '-')
+          return '<td class="num">'
+            + (total
+              ? '<button type="button" class="btn-link-num"'
+                + ' title="눌러서 언제 얼마나 들어오는지 봅니다"'
+                + ' onclick="openInvOrders(\'' + escapeAttr(r.codes.join(',')) + '\')">'
+                + invNum(total) + '</button>'
+              : '-')
             + (n > 1
               ? '<div class="qt-items-line">발주 ' + n + '건'
                 + (po.lastEta ? ' · ' + po.lastEta.slice(5).replace('-', '/') + '까지' : '') + '</div>'
@@ -8146,6 +8177,58 @@
     renderInventoryTable();
   });
 
+
+  // 「들어올 양」을 누르면 언제 얼마나 들어오는지 펼쳐 보여준다.
+  //
+  // 발주시트는 나눠 들어오는 몫의 수량을 **입고한 뒤에** 적는다. 그래서 앞으로 들어올
+  // 배는 날짜만 알고 수량은 모른다. 아는 것만 적고, 모르는 건 모른다고 밝힌다.
+  function openInvOrders(codesCsv) {
+    const codes = String(codesCsv || '').split(',').filter(Boolean);
+    const pend = invPo
+      .filter((r) => invPending(r) && codes.includes(r.ezadmin_code))
+      .sort((a, b) => (Number(a.sheet_row) || 0) - (Number(b.sheet_row) || 0));
+    if (!pend.length) return;
+
+    const total = pend.reduce((a, r) => a + (Number(r.remain) || 0), 0);
+    const name = invCodeNames.get(codes[0]) || codes[0];
+    document.getElementById('invOrdersWhat').textContent =
+      name + ' — 아직 안 들어온 발주 ' + pend.length + '건 · ' + invNum(total) + '개';
+
+    const today = invToday();
+    const html = pend.map((po) => {
+      const parts = [po].concat(invSplits.get(po.sheet_row) || []);
+      const done = parts.filter((x) => x.actual_in);
+      const todo = parts.filter((x) => !x.actual_in);
+      const line = (x, isDone) => {
+        const when = x.eta || x.eta_text || '날짜 미정';
+        const late = !isDone && x.eta && x.eta < today;
+        return '<div style="display:flex;gap:10px;padding:3px 0'
+          + (isDone ? ';color:#94a3b8' : late ? ';color:#dc2626;font-weight:600' : '') + '">'
+          + '<span style="width:96px;flex:none">' + escapeAttr(isDone ? x.actual_in : when) + '</span>'
+          + '<span>' + (isDone
+            ? '입고 완료 ' + invNum(x.received_qty) + '개'
+            : '입고 예정' + (late ? ' (예정일 지남)' : '')) + '</span></div>';
+      };
+      return '<div style="padding:10px 0;border-top:1px solid #e5e7eb">'
+        + '<div style="font-weight:700;margin-bottom:4px">'
+        + escapeAttr(po.order_date) + ' 발주 ' + invNum(po.order_qty) + '개'
+        + ' <span style="color:#dc2626">· 남은 ' + invNum(po.remain) + '개</span></div>'
+        + done.map((x) => line(x, true)).join('')
+        + todo.map((x) => line(x, false)).join('')
+        + '</div>';
+    }).join('');
+
+    document.getElementById('invOrdersBody').innerHTML = html
+      + '<div class="qt-items-line" style="margin-top:12px;padding-top:10px;border-top:1px solid #e5e7eb">'
+      + '발주시트는 나눠 들어오는 몫의 수량을 입고한 뒤에 적습니다. '
+      + '그래서 앞으로 들어올 배는 날짜만 알고 수량은 적혀 있지 않습니다.</div>';
+    document.getElementById('invOrdersOverlay').style.display = 'flex';
+  }
+  function closeInvOrders() {
+    document.getElementById('invOrdersOverlay').style.display = 'none';
+  }
+  window.openInvOrders = openInvOrders;
+  window.closeInvOrders = closeInvOrders;
 
   // 쿠팡과 이지어드민은 브랜드를 다르게 적는다.
   // 쿠팡 "빠이러스 킬파이어 명품치약"  /  이지어드민 "[빠이러스] 킬파이어 명품치약"
