@@ -7129,24 +7129,72 @@
   // product_logistics 의 물류지·택배사·택배비·합포·포장단위·완박을 재고 현황 줄에 붙인다.
   // 상품명(브랜드 대괄호 뗀 것)으로 맞추고, 안 맞으면 이어진 상품코드의 이름으로 한 번 더 찾는다.
   // 어느 재고 줄에도 안 붙은 물류 정보는 「물류만」 줄로 따로 올린다.
-  let allLogisticsRows = [];
+  let allLogisticsRows = [];   // Supabase product_logistics — 손으로 고쳐 온 값
+  let sheetLgRows = [];        // 아이템운영리스트 시트 R~W — 표에 없는 상품을 메운다
   let lgCenterFilterValue = '';
 
+  // 물류 정보는 두 곳에서 온다.
+  //
+  // Supabase product_logistics 는 2026-08 에 손으로 한 번 채운 185건이 전부다.
+  // 화면에서 새로 추가하는 폼은 2026-09 에 지웠으므로, 그 뒤 시트에 들어온 상품은
+  // 대시보드에 아예 뜨지 않았다 — 정전기 차단 스프레이(S05771)가 그렇게 빠져 있었다.
+  // 시트에는 576건이 있다.
+  //
+  // 그래서 둘을 겹쳐 쓴다. **표가 이긴다.** 표의 185건은 사장님이 대시보드에서
+  // 손으로 고쳐 온 값이라 시트보다 정확하다(물류지가 「미라큐브」·「미라큐브/아토즈」처럼
+  // 시트엔 없는 표기로 적힌 줄이 36건 있다). 시트는 표에 없는 상품만 메운다.
   async function loadLogisticsData() {
-    const { data, error } = await client
-      .from('product_logistics')
-      .select('*')
-      .order('brand', { ascending: true });
-    if (error) console.warn('물류 정보를 불러오지 못했습니다:', error.message);
-    allLogisticsRows = error ? [] : (data || []);
+    const [sb, sheet] = await Promise.all([
+      client.from('product_logistics').select('*').order('brand', { ascending: true }),
+      loadSheetLogistics(),
+    ]);
+    if (sb.error) console.warn('물류 정보를 불러오지 못했습니다:', sb.error.message);
+    allLogisticsRows = sb.error ? [] : (sb.data || []);
+    sheetLgRows = sheet;
     setupLgCenterFilter();
     renderInventoryTable();
+  }
+
+  // 시트 칸 차례: A 상품코드 … R 물류지, S 택배사, T 택배비, U 합포, V 포장단위, W 완박
+  async function loadSheetLogistics() {
+    try {
+      const res = await fetch('/api/get-product-cost-sheet');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      const num = (v) => {
+        const n = String(v == null ? '' : v).replace(/[^0-9.-]/g, '');
+        return n === '' ? null : Number(n);
+      };
+      return (json.rows || []).map((row) => {
+        const g = (i) => String(row[i] == null ? '' : row[i]).trim();
+        // 사이즈·색상은 따로 적혀 있다. 이름만으로 찾을 때를 위해 붙여 둔다.
+        const opt = [g(4), g(5)].filter(Boolean).join(' ');
+        return {
+          id: 'sheet:' + g(0),
+          code: g(0),
+          fromSheet: true,
+          brand: g(2),
+          product_name: g(3) + (opt ? ' ' + opt : ''),
+          logistics_center: g(17) || null,
+          courier: g(18) || null,
+          delivery_fee: num(g(19)),
+          combo_qty: num(g(20)),
+          pack_unit: g(21) || null,
+          full_box_qty: num(g(22)),
+        };
+      }).filter((l) => l.code && l.logistics_center);
+    } catch (e) {
+      console.warn('아이템운영리스트 시트를 읽지 못했습니다:', e.message);
+      return [];
+    }
   }
 
   function setupLgCenterFilter() {
     const sel = document.getElementById('lgCenterFilter');
     if (!sel) return;
-    const centers = Array.from(new Set(allLogisticsRows.map(r => r.logistics_center).filter(Boolean))).sort();
+    const centers = Array.from(new Set(
+      allLogisticsRows.concat(sheetLgRows).map(r => r.logistics_center).filter(Boolean)
+    )).sort();
     sel.innerHTML = '<option value="">물류지 전체</option>' + centers.map(c => `<option value="${escapeAttr(c)}">${escapeAttr(c)}</option>`).join('');
     if (!centers.includes(lgCenterFilterValue)) lgCenterFilterValue = '';
     sel.value = lgCenterFilterValue;
@@ -7181,17 +7229,41 @@
   const lgKey = (s) => invNorm(String(s || '').replace(/^\s*\[[^\]]*\]\s*/, ''));
 
   function invLgIndex() {
-    const full = new Map(), base = new Map();
-    for (const l of allLogisticsRows) {
+    const full = new Map(), base = new Map(), byCode = new Map();
+    const add = (l) => {
       const k = lgKey(l.product_name), b = lgKey(invBaseName(l.product_name));
       if (k && !full.has(k)) full.set(k, l);
       if (b && !base.has(b)) base.set(b, l);
+    };
+    for (const l of allLogisticsRows) add(l);   // 표가 먼저 자리를 잡는다
+    for (const l of sheetLgRows) {
+      add(l);
+      if (l.code && !byCode.has(l.code)) byCode.set(l.code, l);
     }
-    return { full, base };
+    return { full, base, byCode };
   }
 
+  // 표 → 상품코드 → 이름 차례로 찾는다.
+  //
+  // 시트는 상품코드(S05771)가 적혀 있어 재고 줄의 이지어드민 코드와 그냥 맞출 수 있다.
+  // 이름으로 맞추는 것보다 훨씬 정확하다 — 시트의 상품명 칸은 옵션이 달라도 같은 말이
+  // 적혀 있어서(명퉤 길운 오행 반지염주가 열 줄), 이름만 보면 어느 옵션인지 모른다.
+  // 그래도 표를 이름으로 먼저 찾는 건, 표에 적힌 값이 시트보다 손질이 되어 있어서다.
   function invFindLg(idx, used, name, codes) {
     const names = [name, ...codes.map(c => invCodeNames.get(c)).filter(Boolean)];
+    const own = (l) => l && !l.fromSheet;
+    for (const n of names) {
+      const l = idx.full.get(lgKey(n)) || idx.full.get(lgKey(invBaseName(n)));
+      if (own(l)) return l;
+    }
+    for (const n of names) {
+      const l = idx.base.get(lgKey(invBaseName(n)));
+      if (own(l) && !used.has(l.id)) return l;
+    }
+    for (const c of codes) {
+      const l = idx.byCode.get(c);
+      if (l) return l;
+    }
     for (const n of names) {
       const l = idx.full.get(lgKey(n)) || idx.full.get(lgKey(invBaseName(n)));
       if (l) return l;
@@ -7207,6 +7279,15 @@
   // 물류 칸 하나를 그린다. 그 자리에서 고칠 수 있는 입력칸이다.
   function invLgCell(l, field, kind, w) {
     if (!l) return kind === 'num' ? '<td class="num">-</td>' : '<td>-</td>';
+    // 시트에서 온 줄은 여기서 고칠 수 없다. 고치면 시트가 다시 덮어쓰므로,
+    // 고칠 데가 시트라는 걸 보이게 둔다.
+    if (l.fromSheet) {
+      const v = l[field];
+      const txt = v == null || v === '' ? '-' : (kind === 'num' ? Number(v).toLocaleString('ko-KR') : String(v));
+      return '<td' + (kind === 'num' ? ' class="num"' : '')
+        + ' title="아이템운영리스트 시트에서 온 값입니다. 고치려면 시트에서 고치세요">'
+        + escapeAttr(txt) + '</td>';
+    }
     if (kind === 'num') {
       return `<td class="num"><input type="number" class="inline-edit num" style="width:56px" min="0" value="${l[field] != null ? l[field] : ''}" onchange="updateLogisticsField(${l.id}, '${field}', this.value)"></td>`;
     }
@@ -8170,7 +8251,11 @@
         + (forDate ? ', 판매량 ' + forDate + ' 기준' : '')
         + ', 수집 ' + when(couSync)
         + ' · 본사재고 ' + invEz.size + '건, 수집 ' + when(ezSync)
-        + (allLogisticsRows.length ? ' · 물류 정보 ' + allLogisticsRows.length + '건(재고와 안 이어진 ' + all.filter((r) => r.kind === 'lg').length + '건은 「물류만」)' : '');
+        + (allLogisticsRows.length
+          ? ' · 물류 정보 ' + allLogisticsRows.length + '건'
+            + (sheetLgRows.length ? ' + 시트 ' + sheetLgRows.length + '건' : ' (시트를 못 읽었습니다)')
+            + '(재고와 안 이어진 ' + all.filter((r) => r.kind === 'lg').length + '건은 「물류만」)'
+          : '');
     }
   }
   window.renderInventoryTable = renderInventoryTable;

@@ -9,7 +9,12 @@
 //
 // 시트 컬럼 순서 (A~T, 1~2행은 헤더):
 // A 상품코드, B 바코드, C 브랜드, D 상품명, E 사이즈, F 색상, G 마킹, H 시즌, I 상태,
-// J MOQ, K 결제정보, L 메모, M 단가(위안), N 원화(원가), O (미사용), P 판매가, Q 배수, R 물류지, S 택배사, T 택배비
+// J MOQ, K 결제정보, L 메모, M 단가(위안), N 원화(원가), O (미사용), P 판매가, Q 배수, R 물류지, S 택배사, T 택배비,
+// U 합포가능수량, V 포장단위, W 완박수량
+//
+// R~W 는 물류 대시보드의 「물류 정보」가 읽는다. Supabase product_logistics 표는
+// 2026-08 에 손으로 한 번 채운 185건이 전부라, 그 뒤 시트에 새로 들어온 상품
+// (예: S05771 정전기 차단 스프레이)이 대시보드에 아예 안 떴다. 시트를 함께 읽어 메운다.
 
 const SPREADSHEET_ID = '1WhL6nu-P40BU_ZSbQQWVK-XqTw1YqtHCSpkrw3KUC0M';
 const SHEET_NAME = '상품리스트';
@@ -47,7 +52,7 @@ module.exports = async function handler(req, res) {
     const accessToken = await getAccessToken(clientId, clientSecret, refreshToken);
 
     const dataRes = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(SHEET_NAME)}!A3:T`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(SHEET_NAME)}!A3:W`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     if (!dataRes.ok) {
