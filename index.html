@@ -2539,8 +2539,6 @@
               title="최근 30일에 한 개라도 팔린 쿠팡 상품 전부. 급하든 아니든 지금 돌아가는 것들입니다.">판매중</button>
             <button type="button" class="ra-filter-btn" data-invfilter="incoming"
               title="아직 다 안 들어온 발주가 걸려 있는 상품. 입고 예정일이 빠른 순으로, 예정일이 지난 건은 그 뒤에 둡니다.">입고 대기</button>
-            <button type="button" class="ra-filter-btn" data-invfilter="unlinked"
-              title="이지어드민 상품코드와 아직 안 이어진 쿠팡 상품. 이어야 본사재고와 발주가 같이 보입니다.">연결 필요</button>
             <button type="button" class="ra-filter-btn" data-invfilter="all"
               title="쿠팡 리스팅 전부. 판매중지된 것도 보입니다. 재고도 판매도 없는 죽은 리스팅만 빠집니다.">쿠팡 전체</button>
             <span aria-hidden="true" style="width:1px;align-self:stretch;margin:4px 6px;background:#e5e7eb"></span>
@@ -7727,7 +7725,7 @@
   const INV_KIND = {
     supply: 'coupang',
     urgent: 'coupang', selling: 'coupang', incoming: 'coupang',
-    unlinked: 'coupang', all: 'coupang',
+    all: 'coupang',
     ez: 'ez',
     logistics: null,   // 물류는 재고 줄에 붙는 정보라 종류를 가리지 않는다
   };
@@ -7767,7 +7765,6 @@
     // 맨 위로 떠올라 진짜 재고를 가리므로 「쿠팡 전체」에서만 보여준다.
     if (r.suspended) return false;
     if (invFilter === 'incoming') return !!r.po;
-    if (invFilter === 'unlinked') return !r.codes.length;
     // 지난 30일 판매가 있는 것만 "살아있는 상품"으로 본다.
     const alive = Number(r.c.sold_30d) > 0;
     if (invFilter === 'selling') return alive;
@@ -7817,7 +7814,6 @@
     urgent: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     selling: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
     all: ['name', 'option', 'status', 'available', 'incoming', 'soldY', 'sold30', 'days', 'code', 'ezStock', 'eta', 'act'],
-    unlinked: ['name', 'option', 'status', 'available', 'soldY', 'sold30', 'days', 'act'],
     incoming: ['name', 'option', 'status', 'available', 'days', 'code', 'ezStock', 'factory', 'eta', 'orderQty', 'act'],
     ez: ['name', 'option', 'status', 'code', 'ezStock', 'factory', 'eta', 'orderQty'],
     logistics: ['name', 'option', 'status', 'code', 'ezStock', 'lgCenter', 'lgCourier', 'lgFee', 'lgCombo', 'lgPack', 'lgBox', 'act'],
