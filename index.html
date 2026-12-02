@@ -2107,6 +2107,11 @@
         <button type="button" class="workspace-menu-item" data-ws="team" onclick="switchWorkspace('team')">
           <span class="dot dot-team"></span>영업 운영관리
         </button>
+        <!-- 물류 대시보드는 매출관리 안의 화면이지만 자주 열어서 맨 위 메뉴로 올렸습니다(2026-12-02 요청).
+             어느 워크스페이스에 있든 눌리게 goLogistics()가 매출관리로 돌려놓고 화면을 엽니다. -->
+        <button type="button" class="workspace-menu-item" id="navLogistics" onclick="goLogistics()">
+          <span class="dot dot-pl"></span>물류 대시보드
+        </button>
         <!-- 업무관리는 따로 뗀 페이지입니다(tasks.html). 광고 마케팅처럼 새 탭으로 엽니다.
              매출 10만 행을 받지 않아 바로 뜨고, 보던 매출 화면도 그대로 남습니다. -->
         <a class="workspace-menu-item" href="tasks.html" target="_blank" rel="noopener">
@@ -2115,10 +2120,6 @@
       </nav>
 
       <div id="salesNavGroups">
-        <div class="nav-group">
-          <div class="nav-label">물류</div>
-          <div class="nav-item" id="navLogistics" onclick="switchView('logistics')"><span class="dot dot-pl"></span>물류 대시보드</div>
-        </div>
         <div class="nav-group">
           <div class="nav-label">활동</div>
           <div class="nav-item active" id="navDashboard" onclick="switchView('dashboard')"><span class="dot"></span>대시보드</div>
@@ -2544,6 +2545,13 @@
           <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
           <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
           <input type="search" id="invSearch" placeholder="상품명 · 옵션 · 브랜드 · 택배사로 찾기" oninput="renderInventoryTable()">
+        </div>
+        <!-- 브랜드로 한 번 더 거른다. 어느 보기에서든 같이 걸린다. -->
+        <div class="ra-filter-tabs" id="invBrandTabs" style="margin:-6px 0 14px">
+          <button type="button" class="ra-filter-btn active" data-invbrand="">브랜드 전체</button>
+          <button type="button" class="ra-filter-btn" data-invbrand="코드니처">코드니처</button>
+          <button type="button" class="ra-filter-btn" data-invbrand="슬로우케어">슬로우케어</button>
+          <button type="button" class="ra-filter-btn" data-invbrand="명퉤">명퉤</button>
         </div>
         <!-- 세로로는 자르지 않는다. 표가 길어도 페이지째 내려 보는 쪽이 읽기 편하다.
            (가로는 칸이 많아 좁은 화면에서 밀어 봐야 하므로 auto 로 둔다) -->
@@ -7203,6 +7211,7 @@
   // 「재고 흐름」으로 연다. 이 대시보드를 만든 이유가 이 한 가지라서다 —
   // 쿠팡 재고가 며칠 뒤 바닥나는가, 본사에 받칠 재고가 있는가, 없다면 발주가 제때 오는가.
   let invFilter = 'supply';
+  let invBrandFilter = '';     // '' 이면 전부
   let invLinkTarget = null;
 
   const invNorm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
@@ -7729,7 +7738,28 @@
     && !(Number(r.c.available) > 0)
     && !(Number(r.c.sold_30d) > 2);
 
+  // 이 줄이 그 브랜드 것인가.
+  //
+  // 쿠팡·이지어드민·물류가 브랜드를 다 다르게 적는다. 대괄호를 붙이기도 하고
+  // ("[코드니처] 패딩전용 오염케어 티슈") 안 붙이기도 하며("코드니처 벽지케어"),
+  // 이지어드민은 창고 머리글자까지 앞에 단다("W_[라스마] 난방 수면돔").
+  // 그래서 앞머리를 파싱하지 않고, 이름 어딘가에 브랜드 말이 들어 있는지만 본다.
+  // 세 브랜드 다 다른 말에 섞일 일이 없는 낱말이라 이걸로 충분하다.
+  function invMatchesBrand(r, brand) {
+    if (!brand) return true;
+    if (String(r.name || '').includes(brand)) return true;
+    if (r.lg && String(r.lg.brand || '').includes(brand)) return true;
+    if (r.c && String(r.c.product_name || '').includes(brand)) return true;
+    // 쿠팡 이름에 브랜드가 없어도 이어진 이지어드민 이름에는 거의 늘 들어 있다.
+    for (const code of (r.codes || [])) {
+      const e = invEz.get(code);
+      if (e && String(e.product_name || '').includes(brand)) return true;
+    }
+    return false;
+  }
+
   function invMatchesFilter(r) {
+    if (!invMatchesBrand(r, invBrandFilter)) return false;
     if (lgCenterFilterValue && !(r.lg && r.lg.logistics_center === lgCenterFilterValue)) return false;
     const kind = INV_KIND[invFilter];
     if (kind && r.kind !== kind) return false;
@@ -8067,6 +8097,7 @@
           + ' · '
         : '';
       note.textContent = supNote
+        + (invBrandFilter ? invBrandFilter + ' ' : '')
         + rows.length + '건 보임'
         + ' · 쿠팡 판매중 ' + (cou.length - suspAll) + '건'
         + (susp ? '(판매중지 ' + susp + '건은 「쿠팡 전체」에서만' + (dead ? ', 죽은 리스팅 ' + dead + '건은 안 보임' : '') + ')'
@@ -8085,6 +8116,14 @@
     if (!btn) return;
     invFilter = btn.dataset.invfilter;
     document.querySelectorAll('#invFilterTabs .ra-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    renderInventoryTable();
+  });
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('#invBrandTabs .ra-filter-btn');
+    if (!btn) return;
+    invBrandFilter = btn.dataset.invbrand || '';
+    document.querySelectorAll('#invBrandTabs .ra-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
     renderInventoryTable();
   });
 
@@ -9628,8 +9667,21 @@
   let currentWorkspace = 'sales';
 
   // 사이드바 워크스페이스 버튼은 항상 노출된 상태라 별도 열고 닫는 로직이 없습니다.
+  // 물류 대시보드 — 맨 위 메뉴에 있지만 매출관리 안의 화면입니다.
+  // 영업 운영관리를 보던 중에 눌러도 매출관리로 돌려놓고 열어줍니다.
+  function goLogistics() {
+    currentWorkspace = 'sales';
+    document.getElementById('salesNavGroups').style.display = '';
+    document.getElementById('teamNavGroups').style.display = 'none';
+    document.querySelectorAll('.workspace-menu-item').forEach((el) => el.classList.remove('active'));
+    switchView('logistics');   // 여기서 navLogistics 에 다시 active 가 붙습니다
+  }
+
   function switchWorkspace(ws) {
-    if (ws === currentWorkspace) return;
+    // 물류 대시보드를 보다가 매출관리를 다시 누르는 경우가 있어, 워크스페이스뿐 아니라
+    // 지금 눌려 있는 메뉴까지 같이 봅니다(안 그러면 아무 일도 안 일어납니다).
+    const on = document.querySelector('.workspace-menu-item.active');
+    if (ws === currentWorkspace && on && on.dataset.ws === ws) return;
     // 업무관리는 tasks.html 로 빠졌고 비밀번호도 그쪽에서 받습니다.
     // 여기 남은 워크스페이스는 매출관리와 영업 운영관리 둘뿐이라 잠금이 없습니다.
     currentWorkspace = ws;
