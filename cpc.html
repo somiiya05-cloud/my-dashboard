@@ -1142,7 +1142,9 @@
         const st = [...statusMap.values()].filter((s) => s.mall === '네이버 ADVoost');
         const latest = st.reduce((m, s) => (s.updated_at > m ? s.updated_at : m), '');
         const fresh = (s) => latest && new Date(latest) - new Date(s.updated_at) < 3600e3;
-        const idle = st.filter((s) => s.active && fresh(s) && !gnames.includes(s.campaign)).sort((a, b) => a.campaign.localeCompare(b.campaign, 'ko'));
+        // 12/2: 묶음 이름으로 판정하면, 같은 상품이 다른 캠페인 묶음에 합쳐진 경우(패딩티슈 20·30세트 E → C 줄) 돈 쓰는 E가 「노출 없음」으로 떴다 — 이 기간 광고비로 판정
+        const spent = new Set(rows.filter((r) => r.mall === '네이버 ADVoost' && r.cost > 0 && r.date >= dates[0] && r.date <= dates[dates.length - 1]).map((r) => r.campaign));
+        const idle = st.filter((s) => s.active && fresh(s) && !gnames.includes(s.campaign) && !spent.has(s.campaign)).sort((a, b) => a.campaign.localeCompare(b.campaign, 'ko'));
         for (const s of idle) {
           const past = rows.filter((r) => r.mall === '네이버 ADVoost' && r.campaign === s.campaign && r.cost > 0 && r.date < dates[0]).map((r) => r.date).sort().pop();
           const why = (s.status || '').includes('LEARNING') ? '학습 중' : '운영 가능';
