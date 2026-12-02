@@ -7193,6 +7193,7 @@
   let invCoupang = [];
   let invEz = new Map();       // 상품코드 → { stock, available_stock }
   let invPo = [];              // 발주 줄
+  let invSplits = new Map();   // 발주 첫 줄(sheet_row) -> 나눠 들어오는 뒷줄들
   let invMap = new Map();      // 쿠팡 옵션ID → [상품코드...]
   let invCodeNames = new Map();// 상품코드 → 발주시트에 적힌 상품명 (연결 창에서 고를 때 보여줌)
   // 「재고 흐름」으로 연다. 이 대시보드를 만든 이유가 이 한 가지라서다 —
@@ -7231,6 +7232,7 @@
     // 표가 아직 없어도 화면이 죽지 않게 둔다.
     invCoupang = ciRes.error ? [] : (ciRes.data || []);
     invPo = poRes.error ? [] : (poRes.data || []);
+    invBuildOrderBlocks();
     if (ciRes.error) console.warn('쿠팡 재고를 불러오지 못했습니다:', ciRes.error.message);
 
     // 본사재고는 "가장 최근 수집분"만 쓴다.
@@ -7324,13 +7326,50 @@
     return !(ordered > 0 && remain < ordered * 0.01);
   };
 
+  // 발주 한 건이 시트에서 여러 줄을 차지한다.
+  // 첫 줄에 발주수량과 잔여를 적고, 나눠 들어오는 몫은 바로 아래에 입고수량만 적는다.
+  // 그래서 첫 줄의 예상입고일은 "첫 배가 닿는 날"이지 "다 들어오는 날"이 아니다.
+  function invBuildOrderBlocks() {
+    const rows = invPo.slice().sort((a, b) => (Number(a.sheet_row) || 0) - (Number(b.sheet_row) || 0));
+    invSplits = new Map();
+    let head = null;
+    for (const r of rows) {
+      if (Number(r.order_qty) > 0) { head = r; invSplits.set(r.sheet_row, []); continue; }
+      // 발주수량이 없는 줄은 바로 위 발주의 분할 입고분이다.
+      // 상품코드가 다르면 딸린 줄이 아니라 그냥 빈 줄이다.
+      if (head && r.ezadmin_code === head.ezadmin_code) invSplits.get(head.sheet_row).push(r);
+      else head = null;
+    }
+  }
+
+  // 이 발주의 남은 몫이 실제로 들어오는 배. 아직 실입고일이 없는 줄 중 가장 이른 것이다.
+  //
+  // 첫 줄의 날짜를 그냥 쓰면 틀린다. 패딩전용 오염케어 티슈 50,000개(1618행)는
+  // 11/20에 47,250개가 들어와 첫 줄에 실입고일이 찍혔지만, 남은 2,750개는 아래 1619행으로
+  // 12/4에 들어온다. 그런데 화면엔 11/23이 떠서 "9일 밀린 발주"로 보였다(2026-12-02).
+  function invOrderShipment(po) {
+    const parts = [po].concat(invSplits.get(po.sheet_row) || [])
+      .filter((r) => !r.actual_in && r.eta);
+    if (!parts.length) return null;
+    return parts.sort((a, b) => String(a.eta).localeCompare(String(b.eta)))[0];
+  }
+
   // 이어진 상품코드로 "아직 안 들어온" 발주 중 가장 빨리 들어올 건을 찾는다.
   function invNextOrder(codes) {
     if (!codes || !codes.length) return null;
     const pend = invPo.filter((r) => invPending(r) && codes.includes(r.ezadmin_code));
     if (!pend.length) return null;
-    const withEta = pend.filter((r) => r.eta).sort((a, b) => a.eta.localeCompare(b.eta));
-    return withEta[0] || pend[0];
+    // 발주마다 "남은 몫이 들어올 날"로 바꿔 끼운다.
+    // 들어올 배가 없으면(분할 줄에도 날짜가 없으면) 날짜를 비워 「입고일 미정」으로 둔다 —
+    // 제습서버 30,000개(1026행)가 그렇다. 두 번에 19,050개만 오고 나머지는 날짜가 없다.
+    const shaped = pend.map((po) => {
+      const ship = invOrderShipment(po);
+      return ship
+        ? Object.assign({}, po, { eta: ship.eta, eta_text: ship.eta_text, factory_out: ship.factory_out })
+        : Object.assign({}, po, { eta: null, eta_text: null });
+    });
+    const withEta = shaped.filter((r) => r.eta).sort((a, b) => a.eta.localeCompare(b.eta));
+    return withEta[0] || shaped[0];
   }
 
   // ---- 재고 흐름 : 언제 끊기고, 발주가 그걸 메우는가 ----------------------------
@@ -7434,9 +7473,11 @@
       // 제습서버는 발주가 121일 밀렸지만 재고가 335일치라 손댈 일이 없다.
       // 밀렸다는 사실은 꼬리말에 남겨 두고, 순서만 내린다.
       return { rank: -1 / (totalDays + 1), kind: 'ok',
-               label: r.po ? '이어짐' : '여유',
+               label: refill == null ? '여유' : '이어짐',
                sub: late ? dLabel + ' 밀림'
-                 : r.po ? dLabel : invDaysText(totalDays),
+                 : refill != null ? dLabel
+                 : r.po ? '발주 입고일 미정 · 재고 ' + invDaysText(totalDays)
+                 : invDaysText(totalDays),
                daily, couDays, ezDays, totalDays, runout, etaDays, lostDays: 0, lostQty: 0, lostWon: 0 };
     }
     if (late) {
@@ -7879,7 +7920,11 @@
             : '') + '</td>',
         factory: () => '<td style="white-space:nowrap">' + (r.po && r.po.factory_out ? escapeAttr(r.po.factory_out) : '-') + '</td>',
         eta: () => '<td' + lateAttr + '>' + (eta ? escapeAttr(eta) : '-') + '</td>',
-        orderQty: () => '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-') + '</td>',
+        orderQty: () => '<td class="num">' + (r.po && r.po.order_qty ? invNum(r.po.order_qty) : '-')
+          + (r.po && Number(r.po.remain) > 0 && Number(r.po.remain) !== Number(r.po.order_qty)
+            ? '<div class="qt-items-line" title="발주 중 아직 안 들어온 몫입니다">남은 '
+              + invNum(r.po.remain) + '</div>'
+            : '') + '</td>',
         lgCenter: () => invLgCell(r.lg, 'logistics_center', 'txt', 78),
         lgCourier: () => invLgCell(r.lg, 'courier', 'txt', 86),
         lgFee: () => invLgCell(r.lg, 'delivery_fee', 'num'),
