@@ -7577,10 +7577,25 @@
       .filter((x) => !x.actual_in && x.eta)
       .map((x) => x.eta)
       .sort();
+    // 들어오긴 했는데 입고수량을 아직 안 적은 발주가 있다.
+    //
+    // 발주시트는 창고가 받으면 실입고일부터 찍고 수량은 나중에 적는다. 그 사이에는
+    // 「남은 = 발주수량 − 입고수량」이 발주수량 그대로라 미입고로 보이는데, 들어올 배는
+    // 없으니 예상 입고일이 빈칸이 된다. 2026-12-03 아침에 결로 곰팡이 방지 롤러 페인트
+    // 12,000개(1684·1685·1706·1707행)가 그랬다 — 그날 입고 처리된 여덟 건 전부가 그랬다.
+    //
+    // 걸린 발주의 모든 줄에 실입고일이 찍혀 있으면 "들어는 왔다"로 본다. 줄 하나라도
+    // 날짜가 없으면 아직 나눠 들어오는 중이므로 그냥 둔다 — 그게 원래 조심하던 경우다.
+    const ins = pend.flatMap((po) => [po].concat(invSplits.get(po.sheet_row) || []));
+    const arrivedOn = ins.length && ins.every((x) => x.actual_in)
+      ? ins.map((x) => x.actual_in).sort().slice(-1)[0]
+      : null;
+
     return Object.assign({}, first, {
       pendingTotal: shaped.reduce((a, r) => a + Math.max(0, invRemain(r)), 0),
       pendingCount: shaped.length,
       lastEta: etas.length ? etas[etas.length - 1] : null,
+      arrivedOn,
     });
   }
 
@@ -7662,7 +7677,11 @@
 
     // 발주가 들어와 쿠팡에서 다시 팔리기까지 며칠인가. null 이면 메울 길을 모른다는 뜻이다.
     let refill = null, etaDays = null, late = false;
-    if (r.po) {
+    const arrived = r.po && !r.po.eta && r.po.arrivedOn ? r.po.arrivedOn : null;
+    if (arrived) {
+      // 본사엔 이미 들어왔다. 남은 건 쿠팡으로 보내는 시간뿐이다.
+      refill = INV_MOVE_DAYS;
+    } else if (r.po) {
       etaDays = invDaysUntil(r.po.eta);
       // 예정일이 지났는데 아직 안 들어온 발주는 날짜를 믿을 수 없다.
       // 믿고 「이어짐」으로 적었더니, 입고가 9일 밀린 패딩 오염케어 티슈가 멀쩡해 보였다.
@@ -7677,7 +7696,9 @@
     const lostQty = lostDays * daily;
     const lostWon = lostQty * price;
 
-    const dLabel = etaDays == null ? '' : '발주 D' + (etaDays >= 0 ? '-' + etaDays : '+' + -etaDays);
+    const dLabel = arrived
+      ? arrived.slice(5).replace('-', '/') + ' 본사 입고'
+      : etaDays == null ? '' : '발주 D' + (etaDays >= 0 ? '-' + etaDays : '+' + -etaDays);
     const lostText = lostWon > 0
       ? Math.round(lostQty) + '개 · ' + Math.round(lostWon / 10000).toLocaleString('ko-KR') + '만원 못 팜'
       : Math.round(lostQty) + '개 못 팜';
@@ -7733,7 +7754,7 @@
                daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
     }
     if (refill == null) {
-      return { rank, kind: 'warn', label: '입고일 미정',
+      return { rank, kind: 'warn', label: r.po.arrivedOn ? '입고 수량 미기재' : '입고일 미정',
                sub: (r.po.eta_text ? String(r.po.eta_text) + ' · ' : '') + lostText + couNote,
                daily, allDaily, couDays, ezDays, totalDays, runout, etaDays, lostDays, lostQty, lostWon, couLost };
     }
@@ -8115,7 +8136,10 @@
         : c.status === '과잉재고' ? 'qt-badge-tier' : 'qt-badge-draft';
       const daysCls = r.days == null ? '' : r.days <= 7 ? ' style="color:#dc2626;font-weight:700"'
         : r.days <= 14 ? ' style="color:#d97706;font-weight:700"' : '';
-      const eta = r.po ? (r.po.eta || r.po.eta_text) : null;
+      // 실입고일만 찍히고 수량이 안 적힌 발주는 날짜 자리가 비어 있었다.
+      // 들어온 날을 적어 준다. "왜 입고일이 없지"를 매번 다시 묻게 된다.
+      const eta = r.po ? (r.po.eta || r.po.eta_text
+        || (r.po.arrivedOn ? r.po.arrivedOn + ' 입고' : null)) : null;
       // 날짜는 줄을 바꾸면 "2026-07-" / "28" 로 쪼개져 읽기 어렵다. 한 줄로 붙여 둔다.
       const lateAttr = r.late
         ? ' style="white-space:nowrap;color:#dc2626;font-weight:700" title="예정일이 지났는데 아직 입고되지 않았습니다"'
