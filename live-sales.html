@@ -900,7 +900,10 @@ function renderCoupang(d, rows) {
     const m = META['쿠팡검색|' + baseOf(k)];
     if (!m) return '<span class="muted">아직 확인 안 됨 — 수집기가 매일 아침 최근 이틀 쿠팡에서 팔린 상품(상위 40개)을 검색해 봅니다.</span>';
     const rank = m.rank ? `<b style="color:${m.rank <= 3 ? '#16a34a' : m.rank <= 10 ? '#ca8a04' : '#dc2626'}">자연 검색 ${m.rank}위</b>`
-      : m.ad_only ? '<b style="color:#ca8a04">광고 자리에만 노출</b>' : '<b style="color:#dc2626">미노출</b> <span class="muted">(검색 결과 60개 안에 없음)</span>';
+      : m.ad_only ? '<b style="color:#ca8a04">광고 자리에만 노출</b>' : `<b style="color:#dc2626">미노출</b> <span class="muted">(검색 결과 ${m.page === 0 && m.page_pos > 1 ? m.page_pos + '페이지' : '60개'} 안에 없음)</span>`;
+    // 쿠팡 몇 페이지 몇 번째(12/03~, 한 페이지 60개·광고 포함 화면 순서). page=0 = 확인한 쪽(page_pos개) 안에 없음
+    const pageTxt = m.page > 0 ? `<b style="color:${m.page === 1 ? '#16a34a' : '#dc2626'}">쿠팡 ${m.page}페이지 ${m.page_pos}번째</b>`
+      : m.page === 0 && m.rank == null && !m.ad_only ? `<span class="muted">${m.page_pos > 1 ? m.page_pos + '페이지까지' : '1페이지'} 안에 없음</span>` : '';
     const badge = m.store === '로켓그로스' ? '<b style="color:#2563eb">✓ 로켓그로스 뱃지 붙음</b>'
       : m.store ? `<b style="color:#dc2626">✕ 로켓그로스 뱃지 없음</b> <span class="muted">(${esc(m.store)})</span>` : '<span class="muted">뱃지 확인 못 함(검색에 안 나옴)</span>';
     const url = 'https://www.coupang.com/np/search?q=' + encodeURIComponent(m.query);
@@ -910,7 +913,7 @@ function renderCoupang(d, rows) {
       : m.low_store === '리셀러 없음' ? '<b style="color:#16a34a">리셀러 없음</b>'
       : `<b style="color:#dc2626">리셀러 있음</b> · 최저가 <b>${won(m.low_price)}원</b> <span class="muted">(${esc(m.low_store)}${m.price ? ` · 우리 ${won(m.price)}원` : ''})</span>`;
     return `<div class="cp-detail"><span>쿠팡 검색 「<a href="${url}" target="_blank" rel="noopener">${esc(m.query)}</a>」</span>
-      <span>${rank}</span><span>${adPos ? '광고 자리: ' + esc(adPos) : '<span class="muted">광고 자리 없음</span>'}</span>
+      <span>${rank}</span>${pageTxt && m.page > 0 ? `<span>${pageTxt}</span>` : ''}<span>${adPos ? '광고 자리: ' + esc(adPos) : '<span class="muted">광고 자리 없음</span>'}</span>
       <span>${badge}</span><span>${resel}</span>${m.review_count != null ? `<span>후기 ${won(m.review_count)}</span>` : ''}
       <span class="muted">확인 ${hm(m.checked_at)}</span></div>`;
   };
@@ -1168,7 +1171,7 @@ async function pull() {
           .lt('id', r.id).gte('started_at', since).order('id', { ascending: false }).limit(1);
         if (ahead && ahead[0]) setStatus('앞 요청을 받는 중이라 끝나면 바로 이어서 받습니다 — 지금 단계: ' + (splitMsg(ahead[0].message).text || '시작'));
         else if (Date.now() - t0 > 4 * 60e3) { setStatus('사무실 PC 수집기가 요청을 가져가지 않습니다 — PC가 꺼져 있거나 감시 프로그램(실시간매출감시.bat)이 꺼져 있을 수 있습니다.', true); break; }
-        else if (Date.now() - t0 > 60e3) setStatus('1분이 지나도 수집기가 요청을 가져가지 않습니다 — 원래 수집기(09:10·15:10)가 크롬을 쓰는 중이면 곧 시작합니다. 계속 이러면 사무실 PC의 감시 프로그램(실시간매출감시.bat)이 꺼진 것입니다.', true);
+        else if (Date.now() - t0 > 60e3) setStatus('1분이 지나도 수집기가 요청을 가져가지 않습니다 — 원래 수집기(09:10·15:10)가 크롬을 쓰는 중이면 곧 시작합니다. 감시 프로그램이 꺼져 있었다면 지킴이가 1~2분 안에 켭니다(12/03). 5분 넘게 이러면 사무실 PC가 꺼졌거나 잠든 것입니다.', true);
       }
       const mm = splitMsg(r.message);
       if (r.status === 'running') { setStatus('받는 중… ' + mm.text); renderSteps(mm.steps || STEP_DEFAULT, 'run'); }
