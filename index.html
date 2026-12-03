@@ -2549,7 +2549,7 @@
           </div>
           <button type="button" class="btn-ghost" onclick="invAutoLink()" title="상품명이 정확히 하나로 맞는 것만 잇습니다">자동 연결</button>
           <select id="lgCenterFilter" class="vendor-select" onchange="setLgCenterFilter(this.value)"><option value="">물류지 전체</option></select>
-          <input type="search" id="invSearch" placeholder="상품명 · 옵션 · 브랜드 · 택배사로 찾기" oninput="renderInventoryTable()">
+          <input type="search" id="invSearch" placeholder="상품명 · 옵션 · 브랜드 · 택배사로 찾기" oninput="invSearchChanged()">
         </div>
         <!-- 브랜드로 한 번 더 거른다. 어느 보기에서든 같이 걸린다. -->
         <div class="ra-filter-tabs" id="invBrandTabs" style="margin:-6px 0 14px">
@@ -7306,6 +7306,7 @@
   let invEz = new Map();       // 상품코드 → { stock, available_stock }
   let invPo = [];              // 발주 줄
   let invSplits = new Map();   // 발주 첫 줄(sheet_row) -> 나눠 들어오는 뒷줄들
+  let invPendByCode = new Map(); // 상품코드 -> 아직 안 들어온 발주 머리줄
   let invAllSales = new Map(); // 상품명(정규화) -> 최근 30일 전 채널 판매 수량
   let invAllSalesDays = 30;    // 그 수량이 며칠치인지
   // 상품코드 -> 판매가(원가표). 쿠팡에 없는 상품은 쿠팡 판매가가 없어 못 판 금액을 여기서 낸다.
@@ -7541,6 +7542,18 @@
       if (head && r.ezadmin_code === head.ezadmin_code) invSplits.get(head.sheet_row).push(r);
       else head = null;
     }
+
+    // 미입고 발주를 상품코드로 미리 묶어 둔다.
+    //
+    // 안 묶으면 invNextOrder 가 불릴 때마다 발주 1,826줄을 처음부터 훑는다. 표 한 장에
+    // 1,100번 넘게 부르니 2백만 번을 돌아, 「물류 대시보드」가 글자 하나 칠 때마다
+    // 1.4초씩 멈췄다(2026-12-03). 미리 묶으면 줄마다 제 몫만 꺼내 쓴다.
+    invPendByCode = new Map();
+    for (const r of rows) {
+      if (!r.ezadmin_code || !invPending(r)) continue;
+      if (!invPendByCode.has(r.ezadmin_code)) invPendByCode.set(r.ezadmin_code, []);
+      invPendByCode.get(r.ezadmin_code).push(r);
+    }
   }
 
   // 이 발주의 남은 몫이 실제로 들어오는 배. 아직 실입고일이 없는 줄 중 가장 이른 것이다.
@@ -7558,8 +7571,18 @@
   // 이어진 상품코드로 "아직 안 들어온" 발주 중 가장 빨리 들어올 건을 찾는다.
   function invNextOrder(codes) {
     if (!codes || !codes.length) return null;
-    const pend = invPo.filter((r) => invPending(r) && codes.includes(r.ezadmin_code));
+    // 한 상품에 코드가 여럿일 수 있어 겹치는 발주는 한 번만 센다.
+    const seen = new Set();
+    const pend = [];
+    for (const c of codes) {
+      for (const r of (invPendByCode.get(c) || [])) {
+        if (seen.has(r.sheet_row)) continue;
+        seen.add(r.sheet_row);
+        pend.push(r);
+      }
+    }
     if (!pend.length) return null;
+    pend.sort((a, b) => (Number(a.sheet_row) || 0) - (Number(b.sheet_row) || 0));
     // 발주마다 "남은 몫이 들어올 날"로 바꿔 끼운다.
     // 들어올 배가 없으면(분할 줄에도 날짜가 없으면) 날짜를 비워 「입고일 미정」으로 둔다 —
     // 제습서버 30,000개(1026행)가 그렇다. 두 번에 19,050개만 오고 나머지는 날짜가 없다.
@@ -8197,7 +8220,9 @@
     invRenderHead(cols);
     invRenderAlert();
 
-    let rows = invRows().filter(invMatchesFilter);
+    // 한 번만 셈한다. 아래 안내문도 같은 목록을 쓴다 — 두 번 부르면 그릴 때마다 0.6초가 더 든다.
+    const all = invRows();
+    let rows = all.filter(invMatchesFilter);
     if (q) {
       rows = rows.filter((r) =>
         (r.name + ' ' + r.option + ' ' + r.codes.join(' ')
@@ -8391,7 +8416,6 @@
         + cols.map((col) => cell[col.k]()).join('') + '</tr>';
     }).join('') : '<tr><td colspan="' + cols.length + '" class="gs-empty">해당하는 상품이 없습니다.</td></tr>';
 
-    const all = invRows();
     const cou = all.filter((r) => r.kind === 'coupang');
     const dead = cou.filter(invDeadListing).length;
     const suspAll = cou.filter((r) => r.suspended).length;   // 판매중을 셀 땐 죽은 것까지 뺀다
@@ -8432,6 +8456,13 @@
           : '');
     }
   }
+  // 글자마다 표를 다시 그리면 입력이 밀린다. 손을 멈춘 뒤에 한 번만 그린다.
+  let invSearchTimer = null;
+  function invSearchChanged() {
+    clearTimeout(invSearchTimer);
+    invSearchTimer = setTimeout(renderInventoryTable, 200);
+  }
+  window.invSearchChanged = invSearchChanged;
   window.renderInventoryTable = renderInventoryTable;
 
   document.addEventListener('click', (e) => {
