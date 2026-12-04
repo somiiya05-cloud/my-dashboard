@@ -7904,7 +7904,11 @@
       // 쿠팡이 내주는 「놓친 매출」은 리스팅마다 따로 찍히므로 묶음 전체를 더한다.
       // 재고는 대표 줄 값을 쓰지만(윙과 맞추려고) 이건 손실이라 합이 맞다.
       const lost = list.reduce((a, c) => a + (Number(c.lost_gmv_30d) || 0), 0);
-      const blocked = list.some((c) => c.buybox && c.buybox !== 'WINNER');
+      // 위너는 대표 줄로만 본다. 묶음에는 다시 등록하느라 생긴 죽은 리스팅이 섞여 있는데,
+      // 그런 줄은 거의 늘 FILTERED_OUT이라 list.some()으로 보면 멀쩡히 위너를 쥔 상품까지
+      // 「위너 뺏김」으로 찍혔다(패딩 2중 압축 세탁망 V2 네 줄이 그랬다, 2026-12-04).
+      // 손님이 실제로 들어가는 건 재고를 쥔 대표 줄이다.
+      const blocked = !!(main.buybox && main.buybox !== 'WINNER');
       rows.push({
         kind: 'coupang',
         c: main,
